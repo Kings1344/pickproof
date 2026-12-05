@@ -91,13 +91,14 @@ function needWallet(what) {
 function renderWallet() {
   const box = document.getElementById("walletbox");
   if (!hasAdena()) {
-    box.innerHTML = `<button class="btn small primary" data-connect>Connect wallet</button>`;
+    box.innerHTML = `<button class="btn small deep" data-connect>Connect wallet</button>`;
   } else if (wallet.connected) {
     box.innerHTML = `<span class="acct ${wrongNetwork() ? "wrong" : ""}" title="${esc(wallet.address)} on ${esc(wallet.chainId)}"><span class="dot"></span>${esc(short(wallet.address))}</span>
       <button class="btn small ghost" data-disconnect>Disconnect</button>`;
   } else {
     box.innerHTML = `<button class="btn small primary" data-connect>Connect wallet</button>`;
   }
+  document.querySelector(".nav-disc").hidden = !wallet.connected;
   const warn = document.getElementById("netwarn");
   if (wrongNetwork()) {
     warn.hidden = false;
@@ -213,83 +214,228 @@ function roundRow(r) {
 const rowHead = `<div class="rlist-head" aria-hidden="true"><span>Round</span><span>Entries against slots</span><span>Deposit</span><span>Timing</span><span></span></div>`;
 
 // ---------- explore ----------
-// Hero illustration in HTML: an example round, the beacon that orders it, and the result.
-// Labelled as an example; it never shows live data.
+const ICO = {"users": "<svg viewBox=\"0 0 24 24\"><circle cx=\"9\" cy=\"8\" r=\"3.2\"/><path d=\"M3.5 19c.6-3 2.8-4.7 5.5-4.7s4.9 1.7 5.5 4.7\"/><path d=\"M16 5.2a3 3 0 0 1 0 5.6M17.5 14.6c1.6.6 2.7 2 3 4.4\"/></svg>", "lock": "<svg viewBox=\"0 0 24 24\"><rect x=\"5\" y=\"10.5\" width=\"14\" height=\"10\" rx=\"2.5\"/><path d=\"M8 10.5V7.5a4 4 0 0 1 8 0v3\"/></svg>", "check": "<svg viewBox=\"0 0 24 24\"><path d=\"M5 12.5l4.5 4.5L19 7.5\"/></svg>", "spark": "<svg viewBox=\"0 0 24 24\"><path d=\"M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8\"/></svg>", "list": "<svg viewBox=\"0 0 24 24\"><path d=\"M9 6h11M9 12h11M9 18h11\"/><circle cx=\"4.5\" cy=\"6\" r=\"1\"/><circle cx=\"4.5\" cy=\"12\" r=\"1\"/><circle cx=\"4.5\" cy=\"18\" r=\"1\"/></svg>", "gift": "<svg viewBox=\"0 0 24 24\"><rect x=\"3.5\" y=\"9\" width=\"17\" height=\"11.5\" rx=\"2\"/><path d=\"M3.5 13h17M12 9v11.5M12 9C10 5 6.5 5.5 7 7.5S12 9 12 9zM12 9c2-4 5.5-3.5 5 -1.5S12 9 12 9z\"/></svg>"};
+
+// Hero story: one round moving through its lifecycle, looped. It's an illustration,
+// labelled as an example, and never shows live data.
+const STORY = [
+  { title: "Open", state: "Taking entries…", entries: 3, frac: 0.38, result: "Waiting for entries to freeze", drawn: false },
+  { title: "Frozen", state: "Entries hashed and locked", entries: 8, frac: 1, result: "Requesting a drand beacon", drawn: false },
+  { title: "Drawing", state: "Beacon verified on-chain", entries: 8, frac: 1, result: "Running the shuffle", drawn: false },
+  { title: "Drawn", state: "Winners selected", entries: 8, frac: 1, result: "Same inputs, same winners", drawn: true },
+];
+const timers = [];
+const clearTimers = () => timers.splice(0).forEach((t) => clearInterval(t));
+
 function heroStage() {
   const rows = ["g1q8m…4kzt", "g1v2c…9xwe", "g1h7p…ltd3", "g1z0r…k2qa", "g1n4s…8fmu"];
   return `
+    <div class="orbit" aria-hidden="true"></div>
     <div class="card c-round">
-      <div class="c-top"><span class="c-lbl">Example round</span><span class="chip">Open</span></div>
-      <b class="c-title">Builders whitelist</b>
-      <div class="c-big">3 <small>slots</small></div>
-      <div class="c-bar"><i style="width:38%"></i><i class="o" style="width:62%"></i></div>
-      <span class="c-sub">8 entries for 3 slots · refundable deposit</span>
+      <div class="c-top"><span class="c-lbl">${ICO.list} Example round</span><span class="chip">drand</span></div>
+      <b class="c-title" id="st-title">Open</b>
+      <span class="c-state" id="st-state">Taking entries…</span>
+      <div class="c-foot"><span>Builders whitelist · 3 slots</span><span aria-hidden="true">↗</span></div>
     </div>
-    <div class="beacon"><span class="b-dot"></span>drand beacon · BLS verified</div>
-    <div class="card c-result">
-      <div class="c-top"><span class="c-lbl">Ordered result</span><span class="chip ok">Reproducible</span></div>
+    <div class="card c-entries">
+      <div class="c-top"><span class="ico">${ICO.users}</span><span aria-hidden="true">↗</span></div>
+      <span class="c-lbl">Entries</span>
+      <div class="big" id="st-entries">3</div>
+      <span class="sub">for 3 slots · refundable deposit</span>
+      <div class="bar"><i id="st-bar" style="width:38%"></i></div>
+    </div>
+    <div class="badge"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect class="logo-f" x="1" y="1" width="30" height="30" rx="8"/><path class="logo-c" d="M9.5 16.5l4.5 4.5 9-10"/></svg><b>PickProof</b><small>Randomness by<br>drand</small></div>
+    <span class="packet" aria-hidden="true"></span>
+    <div class="card c-result" id="st-result">
+      <div class="c-top"><span class="c-lbl">${ICO.check} Ordered result</span></div>
       <ol>${rows.map((r, i) => `<li class="${i < 3 ? "w" : ""}"><span>${String(i + 1).padStart(2, "0")}</span><code>${r}</code><em>${i < 3 ? "selected" : "waitlist"}</em></li>`).join("")}</ol>
+      <div class="c-status"><span class="pulse"></span><span id="st-res">Waiting for entries to freeze</span></div>
     </div>
-    <div class="seal"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>`;
+    <div class="bubble" aria-hidden="true">${ICO.check}</div>
+    <div class="htag">${ICO.spark}<div><b>Whitelists. Tickets. Grants.</b><small>One open protocol for scarce slots.</small></div><span aria-hidden="true">↗</span></div>
+    <button class="pause" type="button" id="st-pause" aria-label="Pause the animation">❚❚</button>`;
+}
+
+function runStory() {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let i = 0;
+  const show = (s) => {
+    const el = (id) => document.getElementById(id);
+    if (!el("st-title")) return;
+    el("st-title").textContent = s.title;
+    el("st-state").textContent = s.state;
+    el("st-entries").textContent = s.entries;
+    el("st-bar").style.width = `${Math.round(s.frac * 100)}%`;
+    el("st-res").textContent = s.result;
+    el("st-result").classList.toggle("drawn", s.drawn);
+  };
+  if (reduce) return show(STORY[3]);
+  let paused = false;
+  const stage = document.querySelector(".stage");
+  document.getElementById("st-pause").addEventListener("click", (ev) => {
+    paused = !paused;
+    stage.classList.toggle("paused", paused);
+    ev.currentTarget.textContent = paused ? "▶" : "❚❚";
+    ev.currentTarget.setAttribute("aria-label", paused ? "Play the animation" : "Pause the animation");
+  });
+  timers.push(setInterval(() => !paused && show(STORY[(i = (i + 1) % STORY.length)]), 2600));
+}
+
+// Rolling word: each word slides up out while the next slides in from below.
+function runRoll(root) {
+  const words = [...root.querySelectorAll(".roll > span")];
+  if (words.length < 2 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let i = 0;
+  timers.push(
+    setInterval(() => {
+      const cur = words[i];
+      cur.classList.remove("on");
+      cur.classList.add("out");
+      i = (i + 1) % words.length;
+      const next = words[i];
+      next.classList.remove("out");
+      void next.offsetWidth;
+      next.classList.add("on");
+      setTimeout(() => cur.classList.remove("out"), 650);
+    }, 2200)
+  );
+}
+
+// Sections lift in as they scroll into view. Only elements below the fold are hidden,
+// and a timer reveals everything after 2.5 s, so nothing can stay invisible.
+function liftOnScroll() {
+  if (!("IntersectionObserver" in window) || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const els = [...main.querySelectorAll("[data-lift]")].filter((el) => el.getBoundingClientRect().top > innerHeight * 0.9);
+  const io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && (e.target.classList.add("seen"), io.unobserve(e.target))), { threshold: 0.08 });
+  els.forEach((el) => (el.classList.add("lift"), io.observe(el)));
+  setTimeout(() => els.forEach((el) => el.classList.add("seen")), 2500);
+}
+
+// Real drawn rounds, shown as receipts that link to the verifier.
+async function loadReceipts(rounds) {
+  const box = document.getElementById("receipts");
+  if (!box) return;
+  const drawn = rounds.filter((r) => r.state === "Claiming" || r.state === "Completed").slice(0, 3);
+  if (!drawn.length) {
+    box.outerHTML = `<div class="empty"><h3>No round has been drawn yet</h3><p>Receipts appear here as soon as a round is allocated on ${esc(CONFIG.chainName)}.</p></div>`;
+    return;
+  }
+  const full = await Promise.all(drawn.map((r) => realm.round(r.id).catch(() => null)));
+  box.innerHTML = full
+    .filter(Boolean)
+    .map(
+      (r) => `<a class="receipt" href="#/verify/${esc(r.id)}">
+        <div class="top"><span>#${esc(r.id)}</span><span aria-hidden="true">↗</span></div>
+        <h3>${esc(r.title)}</h3>
+        <span class="line1">${esc((r.entries || []).length)} entries for ${esc(r.slots)} ${r.slots === 1 ? "slot" : "slots"} · ${r.needsDraw ? `drand round ${esc(r.drandRound)}` : "no draw needed"}</span>
+        <span class="ok">${ICO.check.replace("<svg", '<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4"')} Recorded on-chain · verify it yourself</span>
+        <span class="path">${r.seed ? `seed ${esc(r.seed.slice(0, 20))}…` : `entries ${esc((r.entriesHash || "").slice(0, 20))}…`}</span>
+      </a>`
+    )
+    .join("");
 }
 
 async function pageExplore() {
+  const strip = ["Rules locked at creation", "Frozen entry lists", "drand beacons", "BLS checked on-chain", "Unbiased shuffle", "Ordered waitlist", "Refundable deposits", "Browser verifier", "fairdraw package", "Built on Gno.land"];
+  const stripIcons = ["◆", "#", "◎", "✓", "⇄", "≡", "↺", "⌕", "{}", "g"];
+  const stripHtml = strip.map((s, i) => `<span><i>${stripIcons[i]}</i>${esc(s)}</span>`).join("");
   main.innerHTML = `
     <section class="hero">
       <div class="hero-copy">
         <p class="eyebrow">Fair draws for scarce slots</p>
         <h1>Fairness should be <span class="mark">provable.</span></h1>
         <p class="lede">Transparent allocation for scarce opportunities. Rules are locked, entries are frozen, and winners are selected through verifiable randomness.</p>
-        <div class="actions"><a class="btn primary" href="#rounds">Explore rounds ${ARROW}</a><a class="textlink" href="#how">How it works <span aria-hidden="true">↓</span></a></div>
+        <div class="actions"><a class="btn primary" href="#rounds">Explore rounds <span class="arr">→</span></a><a class="textlink" href="#how">How it works <span aria-hidden="true">↓</span></a></div>
       </div>
-      <div class="stage" aria-hidden="true">${heroStage()}</div>
+      <div class="stage" aria-label="Illustration of an example round moving from open, to frozen, to drawn.">${heroStage()}</div>
     </section>
 
-    <section class="chapter mist" id="how" aria-labelledby="how-h">
+    <div class="strip" role="marquee" aria-label="What PickProof guarantees"><div class="strip-track">${stripHtml}${stripHtml}</div></div>
+
+    <div class="intro-head" data-lift>
+      <p class="eyebrow num">01 / Made for scarce slots</p>
+      <h2>Scarce slots. Fair odds.<span class="accent-line">For organisers, entrants & builders.</span></h2>
+      <p>Set the rules once. Let anyone enter. Let the maths pick, and let everyone check it.</p>
+    </div>
+    <div class="duo">
+      <article class="feat sage" data-lift>
+        <p class="eyebrow num">01 / For organisers</p>
+        <h3>Set the rules.<br>Then step away.</h3>
+        <p>Slots, deposit and deadlines are fixed at creation. Closing, drawing and promotions run on schedule, for anyone to trigger.</p>
+        <div class="scene">
+          <div class="mini" style="left:6%;top:6%;transform:rotate(-2deg)"><span class="ico">${ICO.lock}</span><div><b>Rules locked</b><small>3 slots · 1 GNOT · 60 min</small></div></div>
+          <div class="connector" style="top:42%"><span class="line"></span><span class="pill">drand</span><span class="line"></span></div>
+          <div class="mini" style="right:6%;bottom:4%;transform:rotate(1.5deg)"><span class="ico">${ICO.list}</span><div><b>Winners drawn</b><small>Anyone can run it</small></div></div>
+        </div>
+        <a class="foot-link" href="#/create">Create a round <span class="arr">→</span></a>
+      </article>
+      <article class="feat sand" data-lift>
+        <p class="eyebrow num">02 / For entrants</p>
+        <h3>Enter once.<br>Check everything.</h3>
+        <p>One entry per address. A refundable deposit. When the draw runs, your browser can prove it was fair.</p>
+        <div class="scene">
+          <div class="ticket">
+            <span class="c-lbl">Your entry</span>
+            <div class="big">#3 <small style="font-size:1rem;color:var(--text-3)">in line</small></div>
+            <div class="opts"><span class="on">Entered</span><span>Frozen</span><span>Drawn</span></div>
+          </div>
+          <div class="toastcard">${ICO.check.replace("<svg", '<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4"')} Verified in your browser</div>
+        </div>
+        <a class="foot-link" href="#/me">See my entries <span class="arr">→</span></a>
+      </article>
+    </div>
+    <div class="uses">
+      <a class="use" href="#/create" data-lift><div class="art"><div class="pass"><span class="dot"></span>Whitelist spot · claimed</div></div><h3>Whitelists.</h3><p>Early access for builders, without the "who got picked?" thread.</p><span class="go">Create a whitelist <span class="arr">→</span></span></a>
+      <a class="use" href="#/create" data-lift><div class="art"><div class="slots">${[0, 1, 2, 3, 4, 5].map((n) => `<i class="${n < 2 ? "w" : ""}" style="--n:${n}"></i>`).join("")}</div></div><h3>Event tickets.</h3><p>More fans than seats. A fair queue, and a waitlist that moves.</p><span class="go">Run a ticket draw <span class="arr">→</span></span></a>
+      <a class="use" href="#/create" data-lift><div class="art"><div class="cal"><small>Shortlist</small><b>12</b></div></div><h3>Grant shortlists.</h3><p>When every application qualifies, pick by rules, not by mood.</p><span class="go">Shortlist fairly <span class="arr">→</span></span></a>
+      <a class="use" href="#/create" data-lift><div class="art"><div class="gift">${ICO.gift}</div></div><h3>Giveaways.</h3><p>Community rewards with a result anyone can recompute.</p><span class="go">Start a giveaway <span class="arr">→</span></span></a>
+    </div>
+
+    <section class="how" id="how" aria-labelledby="how-h" data-lift>
       <div class="ch-copy">
-        <p class="eyebrow num">01 / How it works</p>
-        <h2 id="how-h">Six steps.<span class="accent-line">No trust required.</span></h2>
-        <p>The organiser sets the rules and then has no special power. Every later step is open to anyone and enforced by the realm.</p>
+        <p class="eyebrow num">02 / How it works</p>
+        <h2 id="how-h">From entry<span class="accent-line">to proof.</span></h2>
+        <p>Every draw deserves clarity, from the first entry to the final order.</p>
       </div>
-      <ol class="flow">
-        <li><span class="n">1</span><div><b>Rules are locked</b><span>Slots, deposit and deadlines are fixed when the round is created.</span></div></li>
-        <li><span class="n">2</span><div><b>Participants enter</b><span>One entry per address, with the exact refundable deposit.</span></div></li>
-        <li><span class="n">3</span><div><b>Entries are frozen</b><span>At close, the list is hashed and stored before any randomness exists.</span></div></li>
-        <li class="key"><span class="n">4</span><div><b>Randomness is verified</b><span>A later drand beacon arrives; its BLS signature is checked on-chain.</span></div></li>
-        <li><span class="n">5</span><div><b>Winners are selected</b><span>The beacon seeds one unbiased shuffle. The first slots win; the rest queue in order.</span></div></li>
-        <li class="key"><span class="n">6</span><div><b>Anyone can reproduce it</b><span>Your browser refetches the beacon and reruns the draw.</span></div></li>
-      </ol>
+      <div class="steps3">
+        <div class="step"><span class="n">01</span><h3>Lock the rules.</h3><p>The organiser sets slots, deposit and deadlines. They can't be changed afterwards.</p><ul><li>One entry per address</li><li>Exact refundable deposit</li></ul></div>
+        <div class="step"><span class="n">02</span><h3>Freeze, then draw.</h3><p>At close, entries are hashed and frozen. A later drand beacon is verified on-chain and seeds one unbiased shuffle.</p><ul><li>BLS signature checked by r/drand</li><li>Block data never used</li></ul></div>
+        <div class="step"><span class="n">03</span><h3>Claim or verify.</h3><p>Winners claim within the window; unclaimed slots move down the waitlist. Anyone can rerun the draw.</p><ul><li>Browser and CLI verifiers</li><li>Forfeits go to claimed winners</li></ul></div>
+      </div>
     </section>
 
     <section class="section" id="rounds" aria-labelledby="rounds-h">
       <div class="section-head">
-        <div><p class="eyebrow num">02 / Live on ${esc(CONFIG.chainName)}</p><h2 id="rounds-h">Rounds</h2></div>
-        <a class="textlink" href="#/create">Create a round ${ARROW}</a>
+        <div><p class="eyebrow dot">Live on ${esc(CONFIG.chainName)}</p><h2 id="rounds-h">Rounds</h2></div>
+        <a class="textlink" href="#/create">Create a round <span class="arr">→</span></a>
       </div>
       <div id="list">${skel(4, "Loading rounds")}</div>
     </section>
 
-    <section class="chapter sand" aria-labelledby="trust-h">
-      <div class="ch-copy">
-        <p class="eyebrow num">03 / Why it holds</p>
-        <h2 id="trust-h">Every guarantee<span class="accent-line">has an owner.</span></h2>
-        <p>Most allocations end with "the organiser picked". Here each promise is held by code or by maths, and you can see which.</p>
-        <a class="btn primary" href="${CONFIG.chainId === "onyx-1" ? "#/verify/3" : "#/results"}">Check a real draw ${ARROW}</a>
+    <section class="section" aria-labelledby="rc-h" data-lift>
+      <div class="section-head">
+        <div><p class="eyebrow dot">Real draws. Open records.</p><h2 id="rc-h">Don't take our word.<span class="accent-line">Verify the draw.</span></h2></div>
+        <a class="textlink" href="#/results">See all results <span class="arr">↗</span></a>
       </div>
-      <ul class="checks">
-        <li><b>Rules fixed before anyone enters</b><span>No function exists to change slots, deposit or deadlines. <em>Enforced by the realm</em></span></li>
-        <li><b>Entry lists frozen before the draw</b><span>The list's hash is stored at close, before the beacon that orders it exists. <em>Enforced by the realm</em></span></li>
-        <li><b>Randomness nobody controls</b><span>drand's BLS signature is verified on-chain. Block height and time are never used. <em>Enforced by r/drand</em></span></li>
-        <li><b>The same inputs give the same winners</b><span>One seed, one rejection-sampled shuffle, every time. <em>Enforced by fairdraw</em></span></li>
-        <li><b>Results anyone can reproduce</b><span>The verifier fetches the beacon from drand itself and compares every position. <em>Enforced by you</em></span></li>
-      </ul>
+      <div class="receipts" id="receipts">${skel(1, "Loading receipts")}${skel(1)}${skel(1)}</div>
+      <p class="footnote">Read live from ${esc(CONFIG.chainName)}. Each card opens the browser verifier for that round.</p>
     </section>
 
-    <section class="section faq" aria-labelledby="faq-h">
+    <section class="chipsbox" aria-labelledby="g-h" data-lift>
+      <p class="eyebrow num">Five guarantees. One open protocol.</p>
+      <h2 id="g-h">Nothing here asks for trust.</h2>
+      <p>Every promise is held by code or by maths, and you can see which.</p>
+      <div class="chips">
+        <span>Rules fixed before entry <em>realm</em></span><span>Entries frozen before randomness <em>realm</em></span><span>BLS-verified drand beacon <em>r/drand</em></span><span>Deterministic shuffle <em>fairdraw</em></span><span>Ordered waitlist <em>realm</em></span><span>Refunds if a beacon never arrives <em>realm</em></span><span>Recomputable in any browser <em>you</em></span>
+      </div>
+      <p class="fine">Block height and timestamps are never used as randomness.</p>
+    </section>
+
+    <section class="faq" aria-labelledby="faq-h" data-lift>
       <div class="ch-copy">
         <p class="eyebrow">A little more clarity</p>
         <h2 id="faq-h">A few things<span class="accent-line">worth knowing.</span></h2>
-        <p class="muted">Fairness is personal. You should know how it works.</p>
+        <p>Fairness is personal.<br>You should know how it works.</p>
       </div>
       <div class="qa">
         <details><summary>What is PickProof?</summary><p>An allocation protocol on Gno.land for whitelists, tickets, grant shortlists and giveaways. It decides who gets a scarce slot in a way anyone can check afterwards.</p></details>
@@ -301,15 +447,21 @@ async function pageExplore() {
       </div>
     </section>
 
-    <section class="chapter mist closing" aria-labelledby="cta-h">
-      <p class="eyebrow">Your next draw starts here</p>
-      <h2 id="cta-h">Make it <span class="ghost-word">provable.</span></h2>
-      <p>Whitelists, tickets, shortlists. Set the rules once and let anyone check the outcome.</p>
-      <a class="btn primary" href="#/create">Create a round ${ARROW}</a>
+    <section class="closing" aria-labelledby="cta-h" data-lift>
+      <div>
+        <p class="eyebrow">Your next draw starts here</p>
+        <h2 id="cta-h">Make every <span class="roll"><span class="on">whitelist</span><span>ticket</span><span>grant</span><span>giveaway</span></span><br>provable.</h2>
+        <p>Set the rules once and let anyone check the outcome.</p>
+      </div>
+      <a class="btn primary" href="#/create">Create a round <span class="arr">↗</span></a>
     </section>`;
+  runStory();
+  runRoll(main.querySelector(".closing"));
+  liftOnScroll();
   const list = document.getElementById("list");
   try {
     const data = await realm.rounds(0, 50);
+    loadReceipts(data.rounds);
     if (!data.rounds.length) {
       list.innerHTML = `<div class="empty"><h3>No rounds yet</h3><p>Nobody has created a round on this realm. The first fair draw could be yours.</p><a class="btn primary" href="#/create">Create a round ${ARROW}</a></div>`;
       return;
@@ -326,6 +478,8 @@ async function pageExplore() {
       group("Finished", done);
   } catch (e) {
     list.innerHTML = errorBox(e, "rounds");
+    const rc = document.getElementById("receipts");
+    if (rc) rc.innerHTML = `<p class="muted">Receipts need the same chain connection.</p>`;
   }
 }
 
@@ -1096,6 +1250,7 @@ function route() {
   const navKey = { "": "explore", round: "explore", create: "create", me: "me", results: "results", verify: "verify", dev: "dev" }[page || ""];
   document.querySelectorAll("[data-nav]").forEach((a) => (a.dataset.nav === navKey ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   setMenu(false);
+  clearTimers();
   window.scrollTo(0, 0);
   switch (page || "") {
     case "":
@@ -1118,6 +1273,29 @@ function route() {
 }
 
 window.addEventListener("hashchange", route);
+
+// Light and dark theme: the choice is saved in this browser; the default follows the system.
+const themeBtn = document.getElementById("theme-btn");
+function syncThemeButton() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  themeBtn.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+  themeBtn.title = dark ? "Light mode" : "Dark mode";
+}
+themeBtn.addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem("pickproof:theme", next);
+  } catch (_) {}
+  syncThemeButton();
+});
+syncThemeButton();
+
+// The header gains a background once the page scrolls under it.
+const bar = document.getElementById("bar");
+const onScroll = () => bar.classList.toggle("scrolled", scrollY > 8);
+addEventListener("scroll", onScroll, { passive: true });
+onScroll();
 document.getElementById("foot-net").textContent = `${CONFIG.chainName} (${CONFIG.chainId})`;
 if (CONFIG.repoUrl) document.getElementById("foot-src").innerHTML = `<a href="${esc(CONFIG.repoUrl)}" target="_blank" rel="noopener">Source on GitHub ↗</a>`;
 renderWallet();
