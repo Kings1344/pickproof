@@ -93,10 +93,10 @@ ok(JSON.parse(parseQevalString('("{\\"id\\":\\"2\\",\\"t\\":\\"a\\\\\\"b\\"}" st
 const b64 = (s) => Buffer.from(s).toString("base64");
 const rpcOK = (text) => async (url) => ({ ok: true, json: async () => ({ result: { response: { ResponseBase: { Error: null, Data: b64(text), Log: "" } } } }) });
 ok((await abciQuery("vm/qeval", "x.y()", rpcOK("hello"))) === "hello", "abciQuery decodes base64");
-let seenURL = "";
-await abciQuery("vm/qeval", "gno.land/r/a.B()", async (u) => ((seenURL = u), rpcOK("")(u)));
-ok(seenURL.includes("path=%22vm%2Fqeval%22") && seenURL.includes("data=0x676e6f2e6c616e642f722f612e42282"), `query URL encoding: ${seenURL}`);
-ok((await evalString("gno.land/r/a", "B()", rpcOK(json))) === '{"id":"1"}', "evalString via qeval_json");
+let seenBody = null;
+await abciQuery("vm/qeval", "gno.land/r/a.B()", async (u, o) => ((seenBody = JSON.parse(o.body)), rpcOK("")(u)));
+ok(seenBody.method === "abci_query" && seenBody.params.path === "vm/qeval" && Buffer.from(seenBody.params.data, "base64").toString() === "gno.land/r/a.B()", "query is a JSON-RPC POST like gnokey's");
+ok((await evalString("gno.land/r/a", "B()", rpcOK('("{\\"id\\":\\"1\\"}" string)'))) === '{"id":"1"}', "evalString via qeval");
 
 const rpcErr = async () => ({ ok: true, json: async () => ({ result: { response: { ResponseBase: { Error: { "@type": "/vm.VMError" }, Data: null, Log: 'panic: unknown round 9\nstack...' } } } }) });
 let msg = "";

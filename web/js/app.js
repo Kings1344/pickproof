@@ -1,7 +1,7 @@
 import { CONFIG, resetConfig } from "./config.js";
 import { realm, drandReady } from "./gno.js";
 import { wallet, hasAdena, connect, restore, disconnect, switchNetwork, wrongNetwork, call, onWalletChange, returnedString } from "./wallet.js";
-import { verifyRound, OUTCOME } from "./verify.js";
+import { verifyRound, OUTCOME, fetchBeacon } from "./verify.js";
 
 const main = document.getElementById("main");
 
@@ -49,11 +49,11 @@ function errorBox(e, what) {
 }
 
 // Runs one realm call through Adena and reports exactly what happened.
-async function act(btn, label, func, args, sendUgnot = 0) {
+async function act(btn, label, func, args, sendUgnot = 0, pkgPath) {
   btn.disabled = true;
   const pending = toast(`${esc(label)}: confirm in Adena…`, "", 0);
   try {
-    const res = await call(func, args, sendUgnot);
+    const res = await call(func, args, sendUgnot, pkgPath);
     pending.remove();
     toast(`${esc(label)}: done. ${txRef(res.hash)}`, "ok", 12000);
     return res;
@@ -303,8 +303,23 @@ async function pageRound(id) {
           b.title = "The beacon hasn't been delivered yet";
           const p = document.createElement("span");
           p.className = "muted";
-          p.textContent = "Beacon not delivered yet. This page doesn't refresh itself; reload in a few seconds.";
-          actBox.append(p);
+          p.textContent = "Beacon not delivered yet. A relayer usually does this within a minute. You can also deliver it yourself: the chain checks its signature, so nobody can fake it.";
+          const d = document.createElement("button");
+          d.className = "btn";
+          d.textContent = "Deliver the beacon";
+          d.addEventListener("click", async () => {
+            if (!wallet.connected) return connect().then(() => pageRound(id));
+            let sig;
+            try {
+              sig = (await fetchBeacon(r.drandRound)).signature;
+            } catch (_) {
+              toast(`drand round ${esc(r.drandRound)} isn't published yet. Try again in a few seconds.`, "bad", 8000);
+              return;
+            }
+            const res = await act(d, "Deliver the beacon", "Submit", [r.drandRound, sig], 0, CONFIG.drandRealmPath);
+            if (res) pageRound(id);
+          });
+          actBox.append(d, p);
         }
       });
     }
@@ -452,7 +467,12 @@ async function pageVerify(id) {
     <form class="actions" id="vf"><label style="flex:1;max-width:260px">Round number <input name="id" inputmode="numeric" value="${esc(id || "")}" required></label><button class="btn primary" style="align-self:end">Verify</button></form>
     <div id="out"></div>`;
   const out = document.getElementById("out");
-  const run = async (rid) => {
+  const run = async (raw) => {
+    const rid = (String(decodeURIComponent(raw)).match(/\d+/) || [""])[0];
+    if (!rid) {
+      out.innerHTML = `<p class="muted">Enter a round number, like 3.</p>`;
+      return;
+    }
     out.innerHTML = `<p class="loading">Recomputing round #${esc(rid)}…</p>`;
     let r;
     try {
@@ -473,7 +493,7 @@ async function pageVerify(id) {
   };
   document.getElementById("vf").addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const rid = new FormData(ev.target).get("id").trim();
+    const rid = (String(new FormData(ev.target).get("id")).match(/\d+/) || [""])[0];
     if (rid) location.hash = `#/verify/${rid}`;
   });
   if (id) run(id);
