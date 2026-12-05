@@ -11,6 +11,9 @@ const esc = (s) =>
 const short = (a) => (a && a.length > 16 ? `${a.slice(0, 8)}…${a.slice(-5)}` : a || "");
 const now = () => Math.floor(Date.now() / 1000);
 const ARROW = `<span class="arr" aria-hidden="true">→</span>`;
+// Page header: eyebrow, a two-line title whose second line carries the accent, and a lede.
+const head = (eyebrow, line1, line2, lede) =>
+  `<header class="page-head"><p class="eyebrow">${eyebrow}</p><h1>${line1}${line2 ? `<span class="accent-line">${line2}</span>` : ""}</h1>${lede ? `<p>${lede}</p>` : ""}</header>`;
 const skel = (n = 3, label = "Loading") => `<div class="skel" role="status" aria-label="${label}">${"<span></span>".repeat(n)}</div>`;
 
 function gnot(ugnot) {
@@ -206,82 +209,99 @@ function roundRow(r) {
 const rowHead = `<div class="rlist-head" aria-hidden="true"><span>Round</span><span>Entries against slots</span><span>Deposit</span><span>Timing</span><span></span></div>`;
 
 // ---------- explore ----------
-function heroArt() {
-  // Illustration only: entries frozen in a block, a beacon, an ordered result.
-  const T = [150, 74], R = [232, 121], B = [150, 168], L = [68, 121], H = 96;
-  const pt = (p) => p.join(",");
-  const down = (p) => [p[0], p[1] + H];
-  const pips = [];
-  let d = 0;
-  for (let u = 1; u <= 4; u++)
-    for (let v = 1; v <= 4; v++) {
-      const x = T[0] + (u * (R[0] - T[0])) / 5 + (v * (L[0] - T[0])) / 5;
-      const y = T[1] + (u * (R[1] - T[1])) / 5 + (v * (L[1] - T[1])) / 5;
-      pips.push(`<circle class="pip" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" style="--d:${d++}"/>`);
-    }
-  const rows = Array.from({ length: 8 }, (_, i) => {
-    const y = 300 + i * 15;
-    const win = i < 3;
-    return `<g style="--d:${i}"><text class="num" x="58" y="${y + 9}">${String(i + 1).padStart(2, "0")}</text><rect class="row ${win ? "win" : ""}" x="84" y="${y}" width="${win ? 236 : 236 - (i % 3) * 18}" height="10" rx="2"/></g>`;
-  }).join("");
-  return `<svg viewBox="0 0 400 430" role="img" aria-label="Illustration: entries are frozen in a block, a drand beacon arrives, and an ordered result comes out with the first slots selected.">
-    <g class="grid">${Array.from({ length: 9 }, (_, i) => `<line x1="0" y1="${i * 52}" x2="400" y2="${i * 52}"/>`).join("")}</g>
-    <polygon class="face" points="${pt(L)} ${pt(B)} ${pt(down(B))} ${pt(down(L))}"/>
-    <polygon class="face" points="${pt(B)} ${pt(R)} ${pt(down(R))} ${pt(down(B))}"/>
-    <polygon class="face top" points="${pt(T)} ${pt(R)} ${pt(B)} ${pt(L)}"/>
-    <g class="pips">${pips.join("")}</g>
-    <polyline class="edge lit" points="${pt(L)} ${pt(T)} ${pt(R)} ${pt(B)} ${pt(L)}"/>
-    <polyline class="edge" points="${pt(L)} ${pt(down(L))} ${pt(down(B))} ${pt(down(R))} ${pt(R)}"/>
-    <line class="edge" x1="${B[0]}" y1="${B[1]}" x2="${B[0]}" y2="${B[1] + H}"/>
-    <text class="lbl" x="162" y="284">entries, frozen</text>
-    <circle cx="340" cy="44" r="5" class="seal"/><circle cx="340" cy="44" r="13" fill="none" stroke="var(--accent)" stroke-opacity=".35"/>
-    <text class="lbl" x="300" y="80">drand beacon</text>
-    <path class="beam" d="M330 50 C 290 70, 240 80, 196 98"/>
-    <path class="beam" d="M150 ${B[1] + H} L150 288" style="stroke:var(--line)"/>
-    <g class="rows">${rows}</g>
-    <g transform="translate(332 300)"><path class="seal" d="M0 0h26l7 7v27H0z"/><path class="seal-c" d="M7.5 17.5l6 6 12-13"/></g>
-    <text class="lbl" x="84" y="428">first slots win, the rest wait in line</text>
-  </svg>`;
+// Hero illustration in HTML: an example round, the beacon that orders it, and the result.
+// Labelled as an example; it never shows live data.
+function heroStage() {
+  const rows = ["g1q8m…4kzt", "g1v2c…9xwe", "g1h7p…ltd3", "g1z0r…k2qa", "g1n4s…8fmu"];
+  return `
+    <div class="card c-round">
+      <div class="c-top"><span class="c-lbl">Example round</span><span class="chip">Open</span></div>
+      <b class="c-title">Builders whitelist</b>
+      <div class="c-big">3 <small>slots</small></div>
+      <div class="c-bar"><i style="width:38%"></i><i class="o" style="width:62%"></i></div>
+      <span class="c-sub">8 entries for 3 slots · refundable deposit</span>
+    </div>
+    <div class="beacon"><span class="b-dot"></span>drand beacon · BLS verified</div>
+    <div class="card c-result">
+      <div class="c-top"><span class="c-lbl">Ordered result</span><span class="chip ok">Reproducible</span></div>
+      <ol>${rows.map((r, i) => `<li class="${i < 3 ? "w" : ""}"><span>${String(i + 1).padStart(2, "0")}</span><code>${r}</code><em>${i < 3 ? "selected" : "waitlist"}</em></li>`).join("")}</ol>
+    </div>
+    <div class="seal"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>`;
 }
 
 async function pageExplore() {
   main.innerHTML = `
     <section class="hero">
-      <div>
-        <h1><span class="ln">Fairness</span><span class="ln">should be</span><span class="ln hl">provable.</span></h1>
-        <p class="lede">PickProof turns allocation into a transparent process. Entries are frozen, randomness is verified on-chain, and results can be independently reproduced.</p>
-        <div class="actions"><a class="btn primary" href="#rounds">Explore rounds ${ARROW}</a><a class="btn" href="#how">How it works</a></div>
+      <div class="hero-copy">
+        <p class="eyebrow">Fair draws for scarce slots</p>
+        <h1>Fairness should be <span class="mark">provable.</span></h1>
+        <p class="lede">Transparent allocation for scarce opportunities. Rules are locked, entries are frozen, and winners are selected through verifiable randomness.</p>
+        <div class="actions"><a class="btn primary" href="#rounds">Explore rounds ${ARROW}</a><a class="textlink" href="#how">How it works <span aria-hidden="true">↓</span></a></div>
       </div>
-      <figure class="hero-card" style="margin:0"><div class="hero-art">${heroArt()}</div><figcaption><span>Entries freeze, a beacon arrives, one order comes out.</span><span>Illustration</span></figcaption></figure>
+      <div class="stage" aria-hidden="true">${heroStage()}</div>
     </section>
-    <section id="how" aria-labelledby="how-h">
-      <div class="section-head"><h2 id="how-h">How a round runs</h2><p>Six steps, each enforced by code anyone can read.</p></div>
-      <ol class="process">
-        <li><span class="n">1</span><b>Rules are locked</b><span>Slots, deposit and deadlines are fixed when the round is created.</span></li>
-        <li><span class="n">2</span><b>Participants enter</b><span>One entry per address, with the exact refundable deposit.</span></li>
-        <li><span class="n">3</span><b>Entries are frozen</b><span>At close, the list is hashed and stored before any randomness exists.</span></li>
-        <li><span class="n">4</span><b>Randomness is verified</b><span>A later drand beacon arrives; its BLS signature is checked on-chain.</span></li>
-        <li><span class="n">5</span><b>Winners are selected</b><span>The beacon seeds one unbiased shuffle. The first slots win, the rest queue.</span></li>
-        <li><span class="n">6</span><b>Anyone can reproduce it</b><span>Your browser refetches the beacon and reruns the draw.</span></li>
+
+    <section class="chapter mist" id="how" aria-labelledby="how-h">
+      <div class="ch-copy">
+        <p class="eyebrow num">01 / How it works</p>
+        <h2 id="how-h">Six steps.<span class="accent-line">No trust required.</span></h2>
+        <p>The organiser sets the rules and then has no special power. Every later step is open to anyone and enforced by the realm.</p>
+      </div>
+      <ol class="flow">
+        <li><span class="n">1</span><div><b>Rules are locked</b><span>Slots, deposit and deadlines are fixed when the round is created.</span></div></li>
+        <li><span class="n">2</span><div><b>Participants enter</b><span>One entry per address, with the exact refundable deposit.</span></div></li>
+        <li><span class="n">3</span><div><b>Entries are frozen</b><span>At close, the list is hashed and stored before any randomness exists.</span></div></li>
+        <li class="key"><span class="n">4</span><div><b>Randomness is verified</b><span>A later drand beacon arrives; its BLS signature is checked on-chain.</span></div></li>
+        <li><span class="n">5</span><div><b>Winners are selected</b><span>The beacon seeds one unbiased shuffle. The first slots win; the rest queue in order.</span></div></li>
+        <li class="key"><span class="n">6</span><div><b>Anyone can reproduce it</b><span>Your browser refetches the beacon and reruns the draw.</span></div></li>
       </ol>
     </section>
+
     <section class="section" id="rounds" aria-labelledby="rounds-h">
-      <div class="section-head"><h2 id="rounds-h">Rounds</h2><p>Read live from <span class="mono">${esc(CONFIG.chainId)}</span></p></div>
+      <div class="section-head">
+        <div><p class="eyebrow num">02 / Live on ${esc(CONFIG.chainName)}</p><h2 id="rounds-h">Rounds</h2></div>
+        <a class="textlink" href="#/create">Create a round ${ARROW}</a>
+      </div>
       <div id="list">${skel(4, "Loading rounds")}</div>
     </section>
-    <section class="trust bleed" aria-labelledby="trust-h">
-      <div>
-        <h2 id="trust-h">Nothing here asks for <em>your trust.</em></h2>
-        <p class="intro">Most allocations end with "the organiser picked". In PickProof every guarantee is held by code or by maths, and each one names who enforces it.</p>
-        <a class="btn primary" href="${CONFIG.chainId === "onyx-1" ? "#/verify/3" : "#/results"}" style="background:var(--ink-text);border-color:var(--ink-text);color:var(--ink)">Check a real draw ${ARROW}</a>
+
+    <section class="chapter sand" aria-labelledby="trust-h">
+      <div class="ch-copy">
+        <p class="eyebrow num">03 / Why it holds</p>
+        <h2 id="trust-h">Every guarantee<span class="accent-line">has an owner.</span></h2>
+        <p>Most allocations end with "the organiser picked". Here each promise is held by code or by maths, and you can see which.</p>
+        <a class="btn primary" href="${CONFIG.chainId === "onyx-1" ? "#/verify/3" : "#/results"}">Check a real draw ${ARROW}</a>
       </div>
-      <ul class="guarantees">
-        <li><div><b>Rules fixed before participation</b><p>There is no function to change slots, deposit or deadlines after creation.</p></div><span class="by">the realm</span></li>
-        <li><div><b>Frozen entry lists</b><p>The list's hash is stored at close, before the beacon that orders it exists.</p></div><span class="by">the realm</span></li>
-        <li><div><b>Verifiable randomness</b><p>drand's BLS signature is verified on-chain. Block height and time are never used.</p></div><span class="by">r/drand</span></li>
-        <li><div><b>Deterministic selection</b><p>One seed, one rejection-sampled shuffle. Same inputs, same order, every time.</p></div><span class="by">fairdraw</span></li>
-        <li><div><b>Publicly reproducible results</b><p>The verifier fetches the beacon from drand itself, not from the realm, and compares every position.</p></div><span class="by">you</span></li>
+      <ul class="checks">
+        <li><b>Rules fixed before anyone enters</b><span>No function exists to change slots, deposit or deadlines. <em>Enforced by the realm</em></span></li>
+        <li><b>Entry lists frozen before the draw</b><span>The list's hash is stored at close, before the beacon that orders it exists. <em>Enforced by the realm</em></span></li>
+        <li><b>Randomness nobody controls</b><span>drand's BLS signature is verified on-chain. Block height and time are never used. <em>Enforced by r/drand</em></span></li>
+        <li><b>The same inputs give the same winners</b><span>One seed, one rejection-sampled shuffle, every time. <em>Enforced by fairdraw</em></span></li>
+        <li><b>Results anyone can reproduce</b><span>The verifier fetches the beacon from drand itself and compares every position. <em>Enforced by you</em></span></li>
       </ul>
+    </section>
+
+    <section class="section faq" aria-labelledby="faq-h">
+      <div class="ch-copy">
+        <p class="eyebrow">A little more clarity</p>
+        <h2 id="faq-h">A few things<span class="accent-line">worth knowing.</span></h2>
+        <p class="muted">Fairness is personal. You should know how it works.</p>
+      </div>
+      <div class="qa">
+        <details><summary>What is PickProof?</summary><p>An allocation protocol on Gno.land for whitelists, tickets, grant shortlists and giveaways. It decides who gets a scarce slot in a way anyone can check afterwards.</p></details>
+        <details><summary>Do I have to trust the organiser?</summary><p>No. Once a round is created its rules can't change, and every later step (closing, drawing, promoting the waitlist) can be triggered by anyone on schedule.</p></details>
+        <details><summary>Where does the randomness come from?</summary><p>From drand, a public randomness beacon run by the League of Entropy. The realm asks for a beacon published after entries freeze, and r/drand checks its signature on-chain before it's used.</p></details>
+        <details><summary>What is the deposit for?</summary><p>It's refundable. It makes entering cost something, so people who win but never claim give their slot back. Forfeited deposits go to the winners who did claim.</p></details>
+        <details><summary>What if a winner doesn't claim?</summary><p>After the claim window, anyone can promote the waitlist: unclaimed slots pass to the next people in the drawn order.</p></details>
+        <details><summary>Can I check a result myself?</summary><p>Yes. Open Verify, enter a round number, and your browser refetches the beacon from drand and reruns the draw position by position. There's a command-line verifier too.</p></details>
+      </div>
+    </section>
+
+    <section class="chapter mist closing" aria-labelledby="cta-h">
+      <p class="eyebrow">Your next draw starts here</p>
+      <h2 id="cta-h">Make it <span class="ghost-word">provable.</span></h2>
+      <p>Whitelists, tickets, shortlists. Set the rules once and let anyone check the outcome.</p>
+      <a class="btn primary" href="#/create">Create a round ${ARROW}</a>
     </section>`;
   const list = document.getElementById("list");
   try {
@@ -564,8 +584,7 @@ function toUgnot(text) {
 
 function pageCreate() {
   main.innerHTML = `
-    <header class="page-head"><h1>Create a round</h1>
-      <p>Everything is fixed once you submit. After that you have no special power over the round: closing, drawing and promotions are open to anyone, on schedule.</p></header>
+    ${head("Create a round", "Set the rules once.", "Then step away.", "Everything is fixed once you submit. After that you have no special power over the round: closing, drawing and promotions are open to anyone, on schedule.")}
     <div class="create">
       <form id="f" novalidate>
         <ol class="steps-ind" id="ind">
@@ -780,7 +799,7 @@ function entryStatus(x) {
 }
 
 async function pageMe() {
-  main.innerHTML = `<header class="page-head"><h1>My entries</h1><p>Every round this address entered, and what you need to do next.</p></header><div id="me"></div>`;
+  main.innerHTML = `${head("My entries", "Your draws,", "and what comes next.", "Every round this address entered, with the one action that matters right now.")}<div id="me"></div>`;
   const box = document.getElementById("me");
   if (!wallet.connected) {
     box.innerHTML = needWallet("the rounds you've entered");
@@ -818,7 +837,7 @@ async function pageMe() {
 
 // ---------- results ----------
 async function pageResults() {
-  main.innerHTML = `<header class="page-head"><h1>Results</h1><p>Rounds that have been drawn or allocated, with their winners and waitlist. Verification runs in your browser when you ask for it.</p></header><div id="list">${skel(3, "Loading results")}</div>`;
+  main.innerHTML = `${head("Results", "Who got a slot.", "And who's next in line.", "Rounds that have been drawn or allocated. Verification runs in your browser when you ask for it.")}<div id="list">${skel(3, "Loading results")}</div>`;
   const list = document.getElementById("list");
   try {
     const data = await realm.rounds(0, 50);
@@ -885,8 +904,7 @@ const VERDICT_TEXT = {
 
 async function pageVerify(id) {
   main.innerHTML = `
-    <header class="page-head"><h1>Verify a draw</h1>
-      <p>This recomputes a round's result in your browser. It fetches the drand beacon from the drand network, not from the realm, reruns the same algorithm, and compares every step with what's on-chain.</p></header>
+    ${head("Verify", "Don't trust the result.", "Recompute it.", "This reruns a round in your browser. It fetches the drand beacon from the drand network, not from the realm, repeats the same algorithm, and compares every step with what's on-chain.")}
     <form class="vform" id="vf"><label class="field"><span>Round number</span><input name="id" inputmode="numeric" placeholder="e.g. 3" value="${esc(id ? (String(decodeURIComponent(id)).match(/\d+/) || [""])[0] : "")}" required></label><button class="btn primary">Run verification</button></form>
     <div id="out">${
       id
@@ -986,7 +1004,7 @@ function pageDev() {
   const ident = (label, path) => `<div><dt>${esc(label)} · <a class="faint" href="${esc(gw(path))}" target="_blank" rel="noopener">Gnoweb ↗</a></dt><dd>${copyVal(path)}</dd></div>`;
   const repo = CONFIG.repoUrl ? CONFIG.repoUrl.replace(/\/$/, "") : "";
   main.innerHTML = `
-    <header class="page-head"><h1>Developer</h1><p>PickProof is a protocol first: a stateless draw package, a realm that enforces the round lifecycle, and on-chain verified drand randomness.</p></header>
+    ${head("Developer", "A protocol first.", "The app is one use of it.", "A stateless draw package, a realm that enforces the round lifecycle, and drand randomness verified on-chain.")}
     <div class="dev">
       <div class="prose">
         <h2>Use fairdraw from any realm</h2>

@@ -5,24 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PickProof · Fairness should be provable</title>
   <meta name="description" content="Verifiable allocation rounds on Gno.land: rules locked at creation, entries frozen before the draw, drand randomness verified on-chain, results anyone can reproduce.">
-  <meta name="theme-color" content="#F5F3ED">
+  <meta name="theme-color" content="#F6F5F1">
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/dm-serif-display@5/400.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/dm-serif-display@5/400-italic.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/geist-sans@5/400.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/geist-sans@5/500.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/geist-sans@5/600.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/manrope@5/500.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/manrope@5/600.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/manrope@5/700.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/manrope@5/800.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/geist-mono@5/400.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/geist-mono@5/500.css">
   <link rel="stylesheet" href="styles.css">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 4h19l5 5v19H4z' fill='%232855D9'/%3E%3Cpath d='M9.5 16.5l4.5 4.5 9-10' fill='none' stroke='%23FFFFFF' stroke-width='3.2' stroke-linecap='square'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='8' fill='%232347B8'/%3E%3Cpath d='M9.5 16.5l4.5 4.5 9-10' fill='none' stroke='%23FFFFFF' stroke-width='3.2' stroke-linecap='square'/%3E%3C/svg%3E">
 </head>
 <body>
   <a class="skiplink" href="#main">Skip to content</a>
   <header class="bar" id="bar">
     <div class="bar-in">
       <a class="brand" href="#/" aria-label="PickProof home">
-        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path class="logo-f" d="M4 4h19l5 5v19H4z"/><path class="logo-c" d="M9.5 16.5l4.5 4.5 9-10"/></svg>
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect class="logo-f" x="2" y="2" width="28" height="28" rx="8"/><path class="logo-c" d="M9.5 16.5l4.5 4.5 9-10"/></svg>
         <span>PickProof</span>
       </a>
       <nav class="nav" id="nav" aria-label="Main">
@@ -44,12 +43,17 @@
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <footer class="foot">
     <div class="foot-in">
-      <a class="brand small" href="#/" aria-label="PickProof home">
-        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path class="logo-f" d="M4 4h19l5 5v19H4z"/><path class="logo-c" d="M9.5 16.5l4.5 4.5 9-10"/></svg>
-        <span>PickProof</span>
-      </a>
-      <p>Runs on <span id="foot-net"></span>. The realm enforces every rule; this page only reads the chain and asks your wallet to sign.</p>
-      <p id="foot-src"></p>
+      <div class="foot-brand">
+        <a class="brand" href="#/" aria-label="PickProof home">
+          <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect class="logo-f" x="2" y="2" width="28" height="28" rx="8"/><path class="logo-c" d="M9.5 16.5l4.5 4.5 9-10"/></svg>
+          <span>PickProof</span>
+        </a>
+        <p>Fair draws for scarce slots. Provable, not promised.</p>
+      </div>
+      <nav class="foot-links" aria-label="Footer">
+        <a href="#/">Explore</a><a href="#/create">Create round</a><a href="#/results">Results</a><a href="#/verify">Verify</a><a href="#/dev">Developer</a><span id="foot-src"></span>
+      </nav>
+      <p class="fine">Runs on <span id="foot-net"></span>. The realm enforces every rule; this page only reads the chain and asks your wallet to sign. Testnet software, not independently audited.</p>
     </div>
   </footer>
   <script type="module" src="js/app.js"></script>
