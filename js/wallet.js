@@ -100,7 +100,7 @@ export async function switchNetwork() {
 
 // call signs and broadcasts one realm call. Returns { hash, height, data }.
 // Throws WalletError with the chain's or wallet's message on failure.
-export async function call(func, args = [], sendUgnot = 0) {
+export async function call(func, args = [], sendUgnot = 0, pkgPath = CONFIG.realmPath) {
   if (!wallet.connected) throw new WalletError("Connect your wallet first.");
   if (wrongNetwork()) throw new WalletError(`Adena is on ${wallet.chainId}. Switch to ${CONFIG.chainId}.`);
   const res = await window.adena.DoContract({
@@ -110,10 +110,9 @@ export async function call(func, args = [], sendUgnot = 0) {
         value: {
           caller: wallet.address,
           send: sendUgnot > 0 ? `${sendUgnot}ugnot` : "",
-          pkg_path: CONFIG.realmPath,
+          pkg_path: pkgPath,
           func,
           args: args.map(String),
-          max_deposit: "10000000ugnot",
           max_deposit: "10000000ugnot",
         },
       },
