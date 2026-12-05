@@ -82,7 +82,7 @@ async function act(btn, label, func, args, sendUgnot = 0, pkgPath) {
 
 function needWallet(what) {
   if (!hasAdena()) {
-    return `<div class="empty"><h3>Adena wallet needed</h3><p>PickProof uses the Adena wallet to read your address and sign transactions.</p><a class="btn primary" href="https://adena.app" target="_blank" rel="noopener">Install Adena</a></div>`;
+    return `<div class="empty"><h3>Connect your wallet</h3><p>PickProof uses the Adena wallet to read your address and sign transactions. Don't have it yet? <a href="https://adena.app" target="_blank" rel="noopener">Install Adena</a>.</p><button class="btn primary" data-connect>Connect wallet</button></div>`;
   }
   return `<div class="empty"><h3>Connect your wallet</h3><p>Connect Adena to see ${esc(what)}.</p><button class="btn primary" data-connect>Connect wallet</button></div>`;
 }
@@ -91,7 +91,7 @@ function needWallet(what) {
 function renderWallet() {
   const box = document.getElementById("walletbox");
   if (!hasAdena()) {
-    box.innerHTML = `<a class="btn small" href="https://adena.app" target="_blank" rel="noopener">Install Adena</a>`;
+    box.innerHTML = `<button class="btn small primary" data-connect>Connect wallet</button>`;
   } else if (wallet.connected) {
     box.innerHTML = `<span class="acct ${wrongNetwork() ? "wrong" : ""}" title="${esc(wallet.address)} on ${esc(wallet.chainId)}"><span class="dot"></span>${esc(short(wallet.address))}</span>
       <button class="btn small ghost" data-disconnect>Disconnect</button>`;
@@ -126,6 +126,10 @@ document.addEventListener("click", async (ev) => {
   }
   const t = ev.target.closest("[data-connect],[data-disconnect],[data-switch]");
   if (!t) return;
+  if (t.hasAttribute("data-connect") && !hasAdena()) {
+    toast(`No Adena wallet found in this browser. <a href="https://adena.app" target="_blank" rel="noopener">Install Adena</a>, then reload this page.`, "bad", 12000);
+    return;
+  }
   try {
     if (t.hasAttribute("data-connect")) await connect();
     if (t.hasAttribute("data-disconnect")) disconnect();
