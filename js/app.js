@@ -1,7 +1,7 @@
 import { CONFIG, resetConfig } from "./config.js";
 import { realm, drandReady } from "./gno.js";
 import { wallet, hasAdena, connect, restore, disconnect, switchNetwork, wrongNetwork, call, onWalletChange, returnedString } from "./wallet.js";
-import { verifyRound, OUTCOME, fetchBeacon } from "./verify.js";
+import { verifyRound, OUTCOME, fetchBeacon, DRAND_CHAIN_HASH } from "./verify.js";
 
 const main = document.getElementById("main");
 
@@ -10,6 +10,7 @@ const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 const short = (a) => (a && a.length > 16 ? `${a.slice(0, 8)}…${a.slice(-5)}` : a || "");
 const now = () => Math.floor(Date.now() / 1000);
+const ARROW = `<span class="arr" aria-hidden="true">→</span>`;
 
 function gnot(ugnot) {
   const n = Number(ugnot || 0);
@@ -28,11 +29,19 @@ function until(unix) {
   const txt = abs < 90 ? `${abs}s` : abs < 5400 ? `${Math.round(abs / 60)} min` : abs < 129600 ? `${Math.round(abs / 3600)} h` : `${Math.round(abs / 86400)} days`;
   return d >= 0 ? `in ${txt}` : `${txt} ago`;
 }
+function dur(min) {
+  if (!Number.isFinite(min) || min <= 0) return "–";
+  if (min < 60) return `${min}\u00a0min`;
+  if (min < 1440) return `${+(min / 60).toFixed(1)}\u00a0h`;
+  return `${+(min / 1440).toFixed(1)}\u00a0days`;
+}
 function txRef(hash) {
   if (!hash) return "";
   if (CONFIG.txExplorer) return `<a href="${esc(CONFIG.txExplorer.replace("{hash}", encodeURIComponent(hash)))}" target="_blank" rel="noopener">view transaction</a>`;
   return `<span class="mono">${esc(hash)}</span>`;
 }
+const copyVal = (v, shown) =>
+  v ? `<span class="val"><span class="mono" title="${esc(v)}">${esc(shown ?? v)}</span><button class="copy" type="button" data-copy="${esc(v)}">Copy</button></span>` : `<span class="faint">–</span>`;
 
 function toast(html, kind = "", ms = 7000) {
   const el = document.createElement("div");
@@ -44,8 +53,9 @@ function toast(html, kind = "", ms = 7000) {
 }
 
 function errorBox(e, what) {
-  return `<div class="notice bad"><p><b>Couldn't load ${esc(what)}.</b> ${esc(e.message || e)}</p>
-    <p class="muted">Reading from <span class="mono">${esc(CONFIG.rpcUrl)}</span>, realm <span class="mono">${esc(CONFIG.realmPath)}</span>.</p></div>`;
+  return `<div class="notice bad"><p><b>Couldn't load ${esc(what)}.</b></p>
+    <p class="detail">${esc(e.message || e)}</p>
+    <p class="muted"><small>Reading from <span class="mono">${esc(CONFIG.rpcUrl)}</span>, realm <span class="mono break">${esc(CONFIG.realmPath)}</span>.</small></p></div>`;
 }
 
 // Runs one realm call through Adena and reports exactly what happened.
@@ -66,35 +76,50 @@ async function act(btn, label, func, args, sendUgnot = 0, pkgPath) {
   }
 }
 
-function needWallet() {
+function needWallet(what) {
   if (!hasAdena()) {
-    return `<div class="empty"><p>You need the Adena wallet to do this.</p><a class="btn primary" href="https://adena.app" target="_blank" rel="noopener">Install Adena</a></div>`;
+    return `<div class="empty"><h3>Adena wallet needed</h3><p>PickProof uses the Adena wallet to read your address and sign transactions.</p><a class="btn primary" href="https://adena.app" target="_blank" rel="noopener">Install Adena</a></div>`;
   }
-  return `<div class="empty"><p>Connect your wallet to see this page.</p><button class="btn primary" data-connect>Connect wallet</button></div>`;
+  return `<div class="empty"><h3>Connect your wallet</h3><p>Connect Adena to see ${esc(what)}.</p><button class="btn primary" data-connect>Connect wallet</button></div>`;
 }
 
-// ---------- wallet UI ----------
+// ---------- wallet + shell UI ----------
 function renderWallet() {
   const box = document.getElementById("walletbox");
   if (!hasAdena()) {
     box.innerHTML = `<a class="btn small" href="https://adena.app" target="_blank" rel="noopener">Install Adena</a>`;
   } else if (wallet.connected) {
-    box.innerHTML = `<span class="mono" title="${esc(wallet.address)}">${esc(short(wallet.address))}</span>
-      <button class="btn small" data-disconnect>Disconnect</button>`;
+    box.innerHTML = `<span class="acct ${wrongNetwork() ? "wrong" : ""}" title="${esc(wallet.address)} on ${esc(wallet.chainId)}"><span class="dot"></span>${esc(short(wallet.address))}</span>
+      <button class="btn small ghost" data-disconnect>Disconnect</button>`;
   } else {
     box.innerHTML = `<button class="btn small primary" data-connect>Connect wallet</button>`;
   }
   const warn = document.getElementById("netwarn");
   if (wrongNetwork()) {
     warn.hidden = false;
-    warn.innerHTML = `<span>Adena is on <b>${esc(wallet.chainId)}</b>. PickProof runs on <b>${esc(CONFIG.chainId)}</b>; transactions are blocked until you switch.</span>
-      <button class="btn small primary" data-switch>Switch to ${esc(CONFIG.chainId)}</button>`;
+    warn.innerHTML = `<div><span>Adena is on <b>${esc(wallet.chainId)}</b>. PickProof runs on <b>${esc(CONFIG.chainId)}</b>; transactions are blocked until you switch.</span>
+      <button class="btn small primary" data-switch>Switch to ${esc(CONFIG.chainId)}</button></div>`;
   } else {
     warn.hidden = true;
   }
 }
 
 document.addEventListener("click", async (ev) => {
+  const cp = ev.target.closest("[data-copy]");
+  if (cp) {
+    try {
+      await navigator.clipboard.writeText(cp.dataset.copy);
+      cp.textContent = "Copied";
+      cp.classList.add("done");
+      setTimeout(() => {
+        cp.textContent = "Copy";
+        cp.classList.remove("done");
+      }, 1400);
+    } catch (_) {
+      toast("Your browser blocked clipboard access. Select the value and copy it manually.", "bad");
+    }
+    return;
+  }
   const t = ev.target.closest("[data-connect],[data-disconnect],[data-switch]");
   if (!t) return;
   try {
@@ -106,60 +131,165 @@ document.addEventListener("click", async (ev) => {
   }
 });
 
+const menuBtn = document.getElementById("menu-btn");
+const nav = document.getElementById("nav");
+function setMenu(open) {
+  nav.classList.toggle("open", open);
+  menuBtn.setAttribute("aria-expanded", String(open));
+  menuBtn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+}
+menuBtn.addEventListener("click", () => setMenu(!nav.classList.contains("open")));
+nav.addEventListener("click", (ev) => ev.target.closest("a") && setMenu(false));
+document.addEventListener("keydown", (ev) => ev.key === "Escape" && setMenu(false));
+
 onWalletChange(() => {
   renderWallet();
   route();
 });
 
-// ---------- pages ----------
+// ---------- shared round presentation ----------
 const STATE_TEXT = {
   RegistrationOpen: "Registration open",
   AwaitingRandomness: "Awaiting randomness",
-  Claiming: "Claiming",
+  Claiming: "Claims open",
   Completed: "Completed",
   Cancelled: "Cancelled",
 };
-const stateBadge = (s) => `<span class="state ${esc(s)}">${esc(STATE_TEXT[s] || s)}</span>`;
+// A round whose registration time has passed but that nobody has closed yet.
+const isClosing = (r) => r.state === "RegistrationOpen" && r.regEnd <= now();
+function stateBadge(r) {
+  const s = typeof r === "string" ? r : r.state;
+  if (typeof r === "object" && isClosing(r)) return `<span class="state Closing">Ready to close</span>`;
+  return `<span class="state ${esc(s)}">${esc(STATE_TEXT[s] || s)}</span>`;
+}
+
+function meter(entries, slots) {
+  entries = Number(entries) || 0;
+  slots = Number(slots) || 0;
+  let fill, over, cap;
+  if (entries <= slots) {
+    fill = slots ? (entries / slots) * 100 : 0;
+    over = 0;
+    cap = `${entries} ${entries === 1 ? "entry" : "entries"} · ${slots} ${slots === 1 ? "slot" : "slots"}`;
+  } else {
+    fill = (slots / entries) * 100;
+    over = 100 - fill;
+    cap = `${entries} entries for ${slots} ${slots === 1 ? "slot" : "slots"}`;
+  }
+  return `<div class="meter"><div class="track" role="img" aria-label="${esc(cap)}"><span class="fill" style="width:${fill.toFixed(1)}%"></span><span class="over" style="width:${over.toFixed(1)}%"></span></div><span class="cap">${esc(cap)}</span></div>`;
+}
+
+function deadlineCell(r) {
+  if (r.state === "RegistrationOpen") return r.regEnd > now() ? ["Closes", until(r.regEnd)] : ["Registration", "ended " + until(r.regEnd)];
+  if (r.state === "Claiming" && r.deadline) return ["Claims due", until(r.deadline)];
+  if (r.state === "AwaitingRandomness") return ["Status", "drawing"];
+  return ["Status", r.state === "Completed" ? "finished" : "cancelled"];
+}
+function goLabel(r) {
+  if (r.state === "RegistrationOpen") return isClosing(r) ? "Close" : "Enter";
+  if (r.state === "AwaitingRandomness") return "Draw";
+  if (r.state === "Claiming") return "Claims";
+  return "Result";
+}
 
 function roundRow(r) {
-  const closing =
-    r.state === "RegistrationOpen" ? (r.regEnd > now() ? `closes ${until(r.regEnd)}` : "registration over") : r.state === "Claiming" ? `claims due ${until(r.deadline)}` : "";
-  return `<a class="round-row" href="#/round/${esc(r.id)}">
+  const [dk, dv] = deadlineCell(r);
+  return `<a class="rrow" href="#/round/${esc(r.id)}">
     <div><div class="t">${esc(r.title)}</div>
-      <div class="sub">#${esc(r.id)}${r.category ? `, ${esc(r.category)}` : ""}${closing ? `, ${esc(closing)}` : ""}</div></div>
-    <div class="n">${esc(r.entries)}<small>entries</small></div>
-    <div class="n">${esc(r.slots)}<small>slots</small></div>
-    <div>${stateBadge(r.state)}</div></a>`;
+      <div class="sub"><span class="mono">#${esc(r.id)}</span>${r.category ? `<span>${esc(r.category)}</span>` : ""}${stateBadge(r)}</div></div>
+    ${meter(r.entries, r.slots)}
+    <div class="c-dep"><span class="k">Deposit</span><span class="v">${esc(gnot(r.deposit))}</span></div>
+    <div class="c-dl"><span class="k">${esc(dk)}</span><span class="v">${esc(dv)}</span></div>
+    <span class="go">${esc(goLabel(r))} ${ARROW}</span></a>`;
+}
+const rowHead = `<div class="rlist-head" aria-hidden="true"><span>Round</span><span>Demand</span><span>Deposit</span><span>Timing</span><span></span></div>`;
+
+// ---------- explore ----------
+function heroArt() {
+  // Illustration only: entries frozen in a block, a beacon, an ordered result.
+  const T = [150, 74], R = [232, 121], B = [150, 168], L = [68, 121], H = 96;
+  const pt = (p) => p.join(",");
+  const down = (p) => [p[0], p[1] + H];
+  const pips = [];
+  let d = 0;
+  for (let u = 1; u <= 4; u++)
+    for (let v = 1; v <= 4; v++) {
+      const x = T[0] + (u * (R[0] - T[0])) / 5 + (v * (L[0] - T[0])) / 5;
+      const y = T[1] + (u * (R[1] - T[1])) / 5 + (v * (L[1] - T[1])) / 5;
+      pips.push(`<circle class="pip" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" style="--d:${d++}"/>`);
+    }
+  const rows = Array.from({ length: 8 }, (_, i) => {
+    const y = 300 + i * 15;
+    const win = i < 3;
+    return `<g style="--d:${i}"><text class="lbl" x="58" y="${y + 9}">${String(i + 1).padStart(2, "0")}</text><rect class="row ${win ? "win" : ""}" x="84" y="${y}" width="${win ? 236 : 236 - (i % 3) * 18}" height="10" rx="2"/></g>`;
+  }).join("");
+  return `<svg viewBox="0 0 400 430" role="img" aria-label="Illustration: entries are frozen in a block, a drand beacon arrives, and an ordered result comes out with the first slots selected.">
+    <g class="grid">${Array.from({ length: 9 }, (_, i) => `<line x1="0" y1="${i * 52}" x2="400" y2="${i * 52}"/>`).join("")}</g>
+    <polygon class="face" points="${pt(L)} ${pt(B)} ${pt(down(B))} ${pt(down(L))}"/>
+    <polygon class="face" points="${pt(B)} ${pt(R)} ${pt(down(R))} ${pt(down(B))}"/>
+    <polygon class="face top" points="${pt(T)} ${pt(R)} ${pt(B)} ${pt(L)}"/>
+    <g class="pips">${pips.join("")}</g>
+    <polyline class="edge lit" points="${pt(L)} ${pt(T)} ${pt(R)} ${pt(B)} ${pt(L)}"/>
+    <polyline class="edge" points="${pt(L)} ${pt(down(L))} ${pt(down(B))} ${pt(down(R))} ${pt(R)}"/>
+    <line class="edge" x1="${B[0]}" y1="${B[1]}" x2="${B[0]}" y2="${B[1] + H}"/>
+    <text class="lbl" x="162" y="284">entries, frozen</text>
+    <circle cx="340" cy="44" r="5" class="seal"/><circle cx="340" cy="44" r="13" fill="none" stroke="var(--accent)" stroke-opacity=".35"/>
+    <text class="lbl" x="300" y="80">drand beacon</text>
+    <path class="beam" d="M330 50 C 290 70, 240 80, 196 98"/>
+    <path class="beam" d="M150 ${B[1] + H} L150 288" style="stroke:var(--line)"/>
+    <g class="rows">${rows}</g>
+    <g transform="translate(332 300)"><path class="seal" d="M0 0h26l7 7v27H0z"/><path class="seal-c" d="M7.5 17.5l6 6 12-13"/></g>
+    <text class="lbl" x="84" y="428">first slots win, the rest wait in line</text>
+  </svg>`;
 }
 
 async function pageExplore() {
   main.innerHTML = `
     <section class="hero">
       <div>
-        <h1>Fair draws for scarce slots. Provable, not promised.</h1>
-        <p>Create transparent allocation rounds, let participants enter, and generate verifiable winners through rules enforced on Gno.land.</p>
-        <div class="actions"><a class="btn primary" href="#rounds">Explore rounds</a><a class="btn" href="#/create">Create a round</a></div>
+        <h1><span class="ln">Fairness</span><span class="ln">should be</span><span class="ln hl">provable.</span></h1>
+        <p class="lede">PickProof turns allocation into a transparent process. Entries are frozen, randomness is verified on-chain, and results can be independently reproduced.</p>
+        <div class="actions"><a class="btn primary" href="#rounds">Explore rounds ${ARROW}</a><a class="btn ghost" href="#how">How it works</a></div>
       </div>
-      <ol class="steps" aria-label="How a round works">
-        <li><div><b>Rules are fixed</b><span>Slots, deposit and deadlines can't change once the round exists.</span></div></li>
-        <li><div><b>Entries freeze</b><span>When registration closes, the list is hashed and locked.</span></div></li>
-        <li><div><b>drand picks the order</b><span>A beacon published after the freeze, checked on-chain.</span></div></li>
-        <li><div><b>Anyone can recompute it</b><span>Same inputs, same winners, same waitlist.</span></div></li>
+      <div class="hero-art">${heroArt()}</div>
+    </section>
+    <section id="how" aria-labelledby="how-h">
+      <div class="section-head"><h2 id="how-h">How a round stays fair</h2><p>Every step is enforced by the realm, not by the organiser.</p></div>
+      <ol class="how">
+        <li><span class="n">01</span><b>Rules locked</b><span>Slots, deposit and deadlines are fixed when the round is created. Nobody can change them later.</span></li>
+        <li><span class="n">02</span><b>Entries frozen</b><span>When registration closes, the entry list is hashed and locked before any randomness exists.</span></li>
+        <li><span class="n">03</span><b>Verifiable randomness</b><span>A drand beacon published after the freeze. Its BLS signature is checked on-chain.</span></li>
+        <li><span class="n">04</span><b>Deterministic selection</b><span>The beacon seeds one unbiased shuffle. The first slots win; the rest form an ordered waitlist.</span></li>
+        <li><span class="n">05</span><b>Reproducible results</b><span>Anyone can rerun the draw in the browser or CLI and get the same winners.</span></li>
       </ol>
     </section>
-    <h2 id="rounds">Rounds</h2>
-    <div class="rounds" id="list"><p class="loading">Loading rounds from ${esc(CONFIG.chainName)}…</p></div>`;
+    <section class="section" id="rounds" aria-labelledby="rounds-h">
+      <div class="section-head"><h2 id="rounds-h">Rounds</h2><p>Read live from <span class="mono">${esc(CONFIG.chainId)}</span>.</p></div>
+      <div id="list"><p class="loading">Loading rounds from ${esc(CONFIG.chainName)}…</p></div>
+    </section>`;
   const list = document.getElementById("list");
   try {
     const data = await realm.rounds(0, 50);
-    list.innerHTML = data.rounds.length
-      ? data.rounds.map(roundRow).join("")
-      : `<div class="empty"><p>No rounds yet. Be the first to run a fair draw.</p><a class="btn primary" href="#/create">Create a round</a></div>`;
+    if (!data.rounds.length) {
+      list.innerHTML = `<div class="empty"><h3>No rounds yet</h3><p>Nobody has created a round on this realm. The first fair draw could be yours.</p><a class="btn primary" href="#/create">Create a round ${ARROW}</a></div>`;
+      return;
+    }
+    const open = data.rounds.filter((r) => r.state === "RegistrationOpen" && !isClosing(r));
+    const live = data.rounds.filter((r) => isClosing(r) || r.state === "AwaitingRandomness" || r.state === "Claiming");
+    const done = data.rounds.filter((r) => r.state === "Completed" || r.state === "Cancelled");
+    const group = (label, items, note) =>
+      items.length ? `<p class="group-label">${esc(label)} <span class="count">${items.length}</span>${note ? `<span class="faint">· ${esc(note)}</span>` : ""}</p><div class="rlist">${items.map(roundRow).join("")}</div>` : "";
+    list.innerHTML =
+      (open.length ? "" : `<div class="empty" style="margin-bottom:var(--s5)"><h3>No round is taking entries right now</h3><p>Start one in under a minute, or follow the rounds below through their draw.</p><a class="btn primary" href="#/create">Create a round ${ARROW}</a></div>`) +
+      group("Open for entries", open) +
+      group("In progress", live, "closing, drawing or claiming") +
+      group("Finished", done);
   } catch (e) {
     list.innerHTML = errorBox(e, "rounds");
   }
 }
 
+// ---------- round detail ----------
 function nextStepFor(r, me) {
   const t = now();
   const mine = me ? myPosition(r, me) : -1;
@@ -190,6 +320,45 @@ function myPosition(r, me) {
   return (r.order || []).indexOf(me);
 }
 
+// Lifecycle built only from timestamps and state the realm recorded.
+function timeline(r) {
+  const t = now();
+  const items = [];
+  const add = (cls, title, sub) => items.push({ cls, title, sub });
+  add("done", "Created, rules locked", when(r.createdAt));
+  if (r.state === "RegistrationOpen" && t < r.regEnd) add("now", "Registration open", `closes ${until(r.regEnd)}`);
+  else add("done", "Registration closed", when(r.regEnd));
+
+  const closed = r.closedAt > 0;
+  if (closed) add("done", "Entries frozen", when(r.closedAt));
+  else if (r.state === "RegistrationOpen" && t >= r.regEnd) add("now", "Entries freeze", "waiting for anyone to close");
+  else add("todo", "Entries frozen", "when registration closes");
+
+  if (r.state === "Cancelled" && !(r.order || []).length) {
+    add("stop", "Cancelled", r.cancelReason || when(r.finishedAt));
+    return items;
+  }
+  if (closed && !r.needsDraw) add("done", "No draw needed", "entries didn't exceed slots");
+  else {
+    if (closed) add("done", "Randomness requested", `drand round ${r.drandRound}`);
+    else add("todo", "Randomness requested", "at close");
+    if (r.drawnAt > 0) add("done", "Draw completed", when(r.drawnAt));
+    else if (r.state === "AwaitingRandomness") add("now", "Draw", "waiting for the beacon");
+    else add("todo", "Draw", "after the beacon arrives");
+  }
+  if (r.state === "Claiming") add("now", "Claims open", r.deadline ? `due ${until(r.deadline)}` : "");
+  else if (r.state === "Completed") add("done", "Claims closed", "");
+  else if (r.state !== "Cancelled") add("todo", "Claims open", "after the draw");
+  if (r.state === "Completed") add("done", "Round completed", when(r.finishedAt));
+  else if (r.state === "Cancelled") add("stop", "Cancelled", r.cancelReason || when(r.finishedAt));
+  else add("todo", "Round completed", "");
+  return items;
+}
+const timelineHtml = (r) =>
+  `<ol class="tl">${timeline(r)
+    .map((x) => `<li class="${x.cls}"><span class="dot" aria-hidden="true"></span><div><b>${esc(x.title)}</b>${x.sub ? `<span>${esc(x.sub)}</span>` : ""}<span class="sr">${{ done: "done", now: "current", todo: "not yet", stop: "stopped" }[x.cls]}</span></div></li>`)
+    .join("")}</ol>`;
+
 async function pageRound(id) {
   main.innerHTML = `<p class="loading">Loading round #${esc(id)}…</p>`;
   let r;
@@ -201,73 +370,102 @@ async function pageRound(id) {
       mine = list.find((x) => x.id === r.id) || null;
     }
   } catch (e) {
-    main.innerHTML = errorBox(e, `round #${id}`);
+    main.innerHTML = `<a class="back" href="#/">← All rounds</a>${errorBox(e, `round #${id}`)}`;
     return;
   }
   const me = wallet.connected ? wallet.address : "";
   const step = nextStepFor(r, me);
+  const entries = r.entries || [];
+  const order = r.order || [];
   const offeredCount = r.slotStates ? r.slotStates.filter((s) => s !== "waitlist").length : 0;
 
-  const stubs = (r.order || [])
+  const stubs = order
     .map((a, i) => {
       const s = r.slotStates[i] || "waitlist";
       const label = { offered: "offered", claimed: "won", expired: "expired", waitlist: "waitlist" }[s];
-      const divider = i === offeredCount && offeredCount < r.order.length ? `<li class="divider" aria-hidden="true">Waitlist, in order</li>` : "";
-      return `${divider}<li class="stub ${s} ${a === me ? "me" : ""}" style="--i:${Math.min(i, 30)}"><span class="pos">${i + 1}</span><span class="who">${esc(a)}</span><span class="slot">${label}${r.offerBatch?.[i] > 1 ? ` (promoted)` : ""}</span></li>`;
+      const divider = i === offeredCount && offeredCount < order.length ? `</ol><p class="stubs-divider">Waitlist, in queue order</p><ol class="stubs reveal">` : "";
+      return `${divider}<li class="stub ${s} ${a === me ? "me" : ""}" style="--i:${Math.min(i, 30)}"><span class="pos">${String(i + 1).padStart(2, "0")}</span><span class="who" title="${esc(a)}">${esc(a)}${a === me ? `<span class="you">you</span>` : ""}</span><span class="slot">${label}${r.offerBatch?.[i] > 1 ? " · promoted" : ""}</span></li>`;
     })
     .join("");
-
-  const entriesList = (r.entries || [])
-    .map((a) => `<li class="mono">${esc(a)}${a === me ? " <b>(you)</b>" : ""}</li>`)
+  const entriesList = entries
+    .map((a, i) => `<li class="stub ${a === me ? "me" : ""}"><span class="pos">${String(i + 1).padStart(2, "0")}</span><span class="who" title="${esc(a)}">${esc(a)}${a === me ? `<span class="you">you</span>` : ""}</span><span class="slot">${r.enteredAt?.[i] ? esc(when(r.enteredAt[i])) : ""}</span></li>`)
     .join("");
 
+  const claimInfo = r.deadline ? until(r.deadline) : `${dur(Math.round(r.claimWindow / 60))} each`;
+  const beaconUrl = r.drandRound ? `${CONFIG.drandApi.replace(/\/$/, "")}/${DRAND_CHAIN_HASH}/public/${r.drandRound}` : "";
+
   main.innerHTML = `
-    <div class="round-head">
-      <div><h1>${esc(r.title)}</h1>
-        <p class="muted">Round #${esc(r.id)}${r.category ? `, ${esc(r.category)}` : ""}. Organiser <span class="mono" title="${esc(r.organiser)}">${esc(short(r.organiser))}</span></p></div>
-      ${stateBadge(r.state)}
-    </div>
-    <div class="cols">
+    <a class="back" href="#/">← All rounds</a>
+    <header class="rhead">
       <div>
-        <div class="next"><p>${esc(step.text)}</p><div class="actions" id="act"></div></div>
-        ${r.description ? `<p>${esc(r.description)}</p>` : ""}
-        <section class="panel" id="results">
+        ${stateBadge(r)}
+        <h1>${esc(r.title)}</h1>
+        ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ""}
+        <div class="meta"><span>Round <span class="mono">#${esc(r.id)}</span></span>${r.category ? `<span>${esc(r.category)}</span>` : ""}<span>Organiser <span class="mono" title="${esc(r.organiser)}">${esc(short(r.organiser))}</span></span></div>
+      </div>
+    </header>
+    <dl class="band">
+      <div><dt class="k">Slots</dt><dd class="v">${esc(r.slots)}</dd></div>
+      <div><dt class="k">Entries</dt><dd class="v">${esc(entries.length)}</dd></div>
+      <div><dt class="k">Entry deposit</dt><dd class="v">${esc(gnot(r.deposit))}</dd></div>
+      <div><dt class="k">${r.regEnd > now() ? "Registration closes" : "Registration closed"}</dt><dd class="v sm">${esc(when(r.regEnd))}</dd></div>
+      <div><dt class="k">${r.deadline ? "Claim deadline" : "Claim window"}</dt><dd class="v sm">${esc(claimInfo)}</dd></div>
+      <div><dt class="k">Minimum entries</dt><dd class="v sm">${r.minEntries ? esc(r.minEntries) : "None"}</dd></div>
+    </dl>
+    <div class="rgrid">
+      <div>
+        <section class="nextstep ${step.action ? "go" : ""}" aria-label="What happens next">
+          <span class="lbl">What happens next</span>
+          <p>${esc(step.text)}</p>
+          <div class="actions" id="act"></div>
+        </section>
+        <div class="demand">${meter(entries.length, r.slots)}</div>
+        <section id="results" aria-labelledby="alloc-h">
           ${
-            r.order && r.order.length
-              ? `<h2>${r.needsDraw ? "Draw result" : "Allocation"}</h2>
-                 <p class="muted">${r.needsDraw ? `Ordered by drand round ${esc(r.drandRound)}. The first ${esc(r.slots)} were offered slots; anyone unclaimed is replaced by the next in line.` : "Entries didn't exceed slots, so everyone was offered a slot in registration order. No draw was needed."}</p>
+            order.length
+              ? `<div class="alloc-head"><h2 id="alloc-h">${r.needsDraw ? "Draw result" : "Allocation"}</h2><span class="muted"><small>${r.needsDraw ? `Ordered by drand round <span class="mono">${esc(r.drandRound)}</span>` : "Registration order, no draw needed"}</small></span></div>
+                 <p class="muted"><small>${r.needsDraw ? `The first ${esc(r.slots)} were offered slots. Anyone who doesn't claim in time is replaced by the next person in line.` : "Entries didn't exceed slots, so everyone was offered a slot in the order they entered."}</small></p>
                  <ol class="stubs reveal">${stubs}</ol>`
-              : `<h2>Entries (${(r.entries || []).length})</h2>
-                 ${entriesList ? `<ol class="muted">${entriesList}</ol>` : `<p class="muted">No entries yet.</p>`}`
+              : `<div class="alloc-head"><h2 id="alloc-h">Entries</h2><span class="muted"><small>${entries.length} so far${r.closedAt ? ", frozen" : ""}</small></span></div>
+                 ${entriesList ? `<ol class="stubs">${entriesList}</ol>` : `<div class="empty"><p>No entries yet.</p></div>`}`
           }
+        </section>
+        <section class="section" aria-labelledby="proof-h">
+          <div class="section-head"><h2 id="proof-h">Proof</h2><p>Everything needed to reproduce this result yourself.</p></div>
+          <dl class="proof">
+            <div><dt>Randomness source</dt><dd>${esc(r.randomnessSource || "drand evmnet")}</dd></div>
+            <div><dt>Beacon round</dt><dd>${r.needsDraw && r.drandRound ? `<span class="val"><span class="mono">${esc(r.drandRound)}</span>${beaconUrl ? `<a class="copy" href="${esc(beaconUrl)}" target="_blank" rel="noopener">drand ↗</a>` : ""}</span>` : `<span class="faint">${r.closedAt ? "not needed" : "requested at close"}</span>`}</dd></div>
+            <div><dt>Request id</dt><dd>${copyVal(r.requestId)}</dd></div>
+            <div><dt>Entries hash</dt><dd>${r.entriesHash ? copyVal(r.entriesHash) : `<span class="faint">set when entries freeze</span>`}</dd></div>
+            <div><dt>Randomness</dt><dd>${copyVal(r.randomness)}</dd></div>
+            <div><dt>Seed</dt><dd>${copyVal(r.seed)}</dd></div>
+            <div><dt>drand chain</dt><dd>${copyVal(r.drandChainHash || DRAND_CHAIN_HASH)}</dd></div>
+          </dl>
+          <div class="actions" style="margin-top:var(--s5)">
+            <a class="btn" href="#/verify/${esc(r.id)}">Verify this round ${ARROW}</a>
+            <a class="btn ghost" href="${esc(CONFIG.gnowebUrl)}/${esc(CONFIG.realmPath.replace(/^gno\.land\//, ""))}:${esc(r.id)}" target="_blank" rel="noopener">View on Gnoweb ↗</a>
+          </div>
         </section>
       </div>
       <aside>
-        <section class="panel"><h2>Rules</h2>
+        <section class="panel side" aria-labelledby="tl-h"><h3 id="tl-h">Round timeline</h3>${timelineHtml(r)}</section>
+        ${
+          mine
+            ? `<section class="panel side" aria-labelledby="mine-h"><h3 id="mine-h">Your entry</h3><dl class="facts">
+          <div><dt>Position</dt><dd>${mine.position ? `#${esc(mine.position)}` : "set by the draw"}</dd></div>
+          <div><dt>Status</dt><dd>${esc(mine.slot || "entered")}</dd></div>
+          <div><dt>Withdrawable</dt><dd>${mine.withdrawn ? "withdrawn" : mine.owed > 0 ? esc(gnot(mine.owed)) : "nothing yet"}</dd></div></dl></section>`
+            : ""
+        }
+        <section class="panel side" aria-labelledby="rules-h"><h3 id="rules-h">Rules</h3>
           <dl class="facts">
-            <dt>Slots</dt><dd>${esc(r.slots)}</dd>
-            <dt>Entries</dt><dd>${esc((r.entries || []).length)}</dd>
-            <dt>Minimum</dt><dd>${r.minEntries ? esc(r.minEntries) + " entries" : "none"}</dd>
-            <dt>Deposit</dt><dd>${esc(gnot(r.deposit))}${r.deposit ? " <small class='muted'>(refundable)</small>" : ""}</dd>
-            <dt>Closes</dt><dd>${esc(when(r.regEnd))}</dd>
-            <dt>Claim window</dt><dd>${esc(Math.round(r.claimWindow / 60))} min per offer</dd>
-            ${r.eligibility ? `<dt>Eligibility</dt><dd>${esc(r.eligibility)}</dd>` : ""}
+            <div><dt>Claim window</dt><dd>${esc(dur(Math.round(r.claimWindow / 60)))} per offer</dd></div>
+            <div><dt>Deposit</dt><dd>${esc(gnot(r.deposit))}${r.deposit ? " · refundable" : ""}</dd></div>
+            ${r.eligibility ? `<div><dt>Eligibility</dt><dd>${esc(r.eligibility)}</dd></div>` : ""}
           </dl>
-          ${r.deposit ? `<p class="muted" style="margin-top:1rem">You get the deposit back unless you're offered a slot and don't claim it in time. Forfeited deposits are shared by the winners who claimed.</p>` : ""}
+          ${r.deposit ? `<p class="muted" style="margin:var(--s4) 0 0"><small>You get the deposit back unless you're offered a slot and don't claim it in time. Forfeited deposits are shared by the winners who claimed.</small></p>` : ""}
+          ${r.eligibility ? `<p class="faint" style="margin:var(--s2) 0 0"><small>The eligibility note is shown publicly; the realm doesn't enforce it.</small></p>` : ""}
         </section>
-        <section class="panel"><h2>Proof</h2>
-          <dl class="facts">
-            <dt>Entries hash</dt><dd class="mono">${r.entriesHash ? esc(r.entriesHash.slice(0, 20)) + "…" : "set at close"}</dd>
-            <dt>Randomness</dt><dd>${r.needsDraw ? `drand round ${esc(r.drandRound)}` : r.entriesHash ? "not needed" : "requested at close"}</dd>
-            <dt>Seed</dt><dd class="mono">${r.seed ? esc(r.seed.slice(0, 20)) + "…" : "–"}</dd>
-          </dl>
-          <div class="actions"><a class="btn small" href="#/verify/${esc(r.id)}">Verify this round</a>
-          <a class="btn small" href="${esc(CONFIG.gnowebUrl)}/${esc(CONFIG.realmPath.replace(/^gno\.land\//, ""))}:${esc(r.id)}" target="_blank" rel="noopener">View on Gnoweb</a></div>
-        </section>
-        ${mine ? `<section class="panel"><h2>Your entry</h2><dl class="facts">
-          <dt>Position</dt><dd>${mine.position ? esc(mine.position) : "set by the draw"}</dd>
-          <dt>Status</dt><dd>${esc(mine.slot || "entered")}</dd>
-          <dt>Refund</dt><dd>${mine.withdrawn ? "withdrawn" : esc(gnot(mine.owed))}</dd></dl></section>` : ""}
       </aside>
     </div>`;
 
@@ -301,8 +499,9 @@ async function pageRound(id) {
         if (ready === false) {
           b.disabled = true;
           b.title = "The beacon hasn't been delivered yet";
-          const p = document.createElement("span");
-          p.className = "muted";
+          const p = document.createElement("p");
+          p.className = "hint";
+          p.style.margin = "0";
           p.textContent = "Beacon not delivered yet. A relayer usually does this within a minute. You can also deliver it yourself: the chain checks its signature, so nobody can fake it.";
           const d = document.createElement("button");
           d.className = "btn";
@@ -319,7 +518,8 @@ async function pageRound(id) {
             const res = await act(d, "Deliver the beacon", "Submit", [r.drandRound, sig], 0, CONFIG.drandRealmPath);
             if (res) pageRound(id);
           });
-          actBox.append(d, p);
+          actBox.append(d);
+          actBox.after(p);
         }
       });
     }
@@ -337,6 +537,7 @@ async function pageRound(id) {
   }
 }
 
+// ---------- create ----------
 const CATEGORIES = ["Whitelist", "Event tickets", "Grant shortlist", "Giveaway", "Early access", "Community reward", "Other"];
 
 function toUgnot(text) {
@@ -347,22 +548,51 @@ function toUgnot(text) {
 
 function pageCreate() {
   main.innerHTML = `
-    <h1>Create a round</h1>
-    <p class="muted">Everything here is fixed once you submit. After that you have no special power over the round: closing, drawing and promotions are open to anyone, on schedule.</p>
-    <form class="grid" id="f" novalidate>
-      <label class="full">Round name <input name="title" maxlength="80" required placeholder="Gno builders whitelist, December"><span class="err" data-err="title"></span></label>
-      <label class="full">Description <small>What winners get and how you'll deliver it.</small><textarea name="description" maxlength="400"></textarea></label>
-      <label>Category <select name="category">${CATEGORIES.map((c) => `<option>${c}</option>`).join("")}</select></label>
-      <label>Slots <input name="slots" type="number" min="1" max="500" value="3" required><span class="err" data-err="slots"></span></label>
-      <label>Registration lasts <small>minutes</small><input name="reg" type="number" min="1" max="43200" value="60" required><span class="err" data-err="reg"></span></label>
-      <label>Each claim window <small>minutes</small><input name="claim" type="number" min="1" max="10080" value="60" required><span class="err" data-err="claim"></span></label>
-      <label>Entry deposit <small>GNOT, refundable. 0 for free.</small><input name="deposit" inputmode="decimal" value="1"><span class="err" data-err="deposit"></span></label>
-      <label>Minimum entries <small>Below this the round cancels with refunds. 0 for none.</small><input name="min" type="number" min="0" max="500" value="0"><span class="err" data-err="min"></span></label>
-      <label class="full">Eligibility note <small>Shown publicly. The realm doesn't enforce it.</small><input name="elig" maxlength="200" placeholder="One entry per builder. Must hold a Gno address."></label>
-      <div class="summary" id="sum"></div>
-      <div class="full actions"><button class="btn primary" type="submit">Create round</button><span class="muted">No organiser bond: once created, the organiser has no action left to fail at.</span></div>
-    </form>`;
+    <header class="page-head"><h1>Create a round</h1>
+      <p>Everything is fixed once you submit. After that you have no special power over the round: closing, drawing and promotions are open to anyone, on schedule.</p></header>
+    <div class="create">
+      <form id="f" novalidate>
+        <ol class="steps-ind" id="ind">
+          <li class="on"><button type="button" data-goto="0"><span class="n">1</span>Round details</button></li>
+          <li><button type="button" data-goto="1"><span class="n">2</span>Allocation rules</button></li>
+          <li><button type="button" data-goto="2"><span class="n">3</span>Review and create</button></li>
+        </ol>
+        <fieldset data-step="0">
+          <legend>Round details</legend>
+          <p class="legend-sub">What people are entering for. This is shown on the round page.</p>
+          <label class="field full"><span>Round name</span><input name="title" maxlength="80" required placeholder="Gno builders whitelist, December"><small class="err" data-err="title"></small></label>
+          <label class="field full"><span>Description</span><textarea name="description" maxlength="400" placeholder="What winners get and how you'll deliver it."></textarea><small>Optional. Up to 400 characters.</small></label>
+          <label class="field"><span>Category</span><select name="category">${CATEGORIES.map((c) => `<option>${c}</option>`).join("")}</select></label>
+          <label class="field"><span>Eligibility note</span><input name="elig" maxlength="200" placeholder="One entry per builder."><small>Shown publicly. The realm doesn't enforce it.</small></label>
+        </fieldset>
+        <fieldset data-step="1" hidden>
+          <legend>Allocation rules</legend>
+          <p class="legend-sub">These numbers decide how the draw runs. They can't be changed after creation.</p>
+          <label class="field"><span>Slots</span><input name="slots" type="number" min="1" max="500" value="3" required><small>How many people get a slot. 1 to 500.</small><small class="err" data-err="slots"></small></label>
+          <label class="field"><span>Entry deposit</span><span class="unit"><input name="deposit" inputmode="decimal" value="1"><em>GNOT</em></span><small>Refundable. Discourages entering and then not claiming. 0 for free.</small><small class="err" data-err="deposit"></small></label>
+          <label class="field"><span>Registration lasts</span><span class="unit"><input name="reg" type="number" min="1" max="43200" value="60" required><em>min</em></span><small data-hint="reg"></small><small class="err" data-err="reg"></small></label>
+          <label class="field"><span>Claim window per offer</span><span class="unit"><input name="claim" type="number" min="1" max="10080" value="60" required><em>min</em></span><small data-hint="claim"></small><small class="err" data-err="claim"></small></label>
+          <label class="field"><span>Minimum entries</span><input name="min" type="number" min="0" max="500" value="0"><small>Below this the round cancels with full refunds. 0 for none.</small><small class="err" data-err="min"></small></label>
+        </fieldset>
+        <fieldset data-step="2" hidden>
+          <legend>Review and create</legend>
+          <div class="review" id="review"></div>
+        </fieldset>
+        <div class="form-nav">
+          <button class="btn ghost" type="button" id="prev" hidden>← Back</button>
+          <span></span>
+          <button class="btn primary" type="submit" id="next">Next: allocation rules ${ARROW}</button>
+        </div>
+      </form>
+      <aside class="preview" aria-label="Live summary" aria-live="polite" id="sum"></aside>
+    </div>`;
   const f = document.getElementById("f");
+  const sets = [...f.querySelectorAll("fieldset")];
+  const inds = [...document.querySelectorAll("#ind li")];
+  const prev = document.getElementById("prev");
+  const next = document.getElementById("next");
+  let step = 0;
+
   const read = () => {
     const d = Object.fromEntries(new FormData(f));
     return {
@@ -387,19 +617,111 @@ function pageCreate() {
     if (!Number.isInteger(v.min) || v.min < 0 || v.min > 500) e.min = "Between 0 and 500.";
     return e;
   };
-  const showSummary = () => {
-    const v = read();
-    document.getElementById("sum").innerHTML = `<b>What entrants agree to:</b> ${v.deposit > 0 ? `lock ${esc(gnot(v.deposit))} each, refunded unless they're offered a slot and miss the claim window.` : "no deposit."}
-      Registration ends ${esc(Number.isFinite(v.reg) ? until(now() + v.reg * 60) : "–")}. Creating the round costs only the network fee.`;
+  const STEP_FIELDS = [["title"], ["slots", "deposit", "reg", "claim", "min"], []];
+  const showErrors = (errs, only) => {
+    f.querySelectorAll("[data-err]").forEach((el) => {
+      const k = el.dataset.err;
+      if (only && !only.includes(k)) return;
+      el.textContent = errs[k] || "";
+      el.closest(".field")?.classList.toggle("invalid", !!errs[k]);
+    });
   };
-  f.addEventListener("input", showSummary);
-  showSummary();
+
+  const agreeText = (v) =>
+    v.deposit > 0
+      ? `Entrants lock <b>${esc(gnot(v.deposit))}</b> each. It's refunded unless they're offered a slot and miss the ${esc(dur(v.claim))} claim window.`
+      : "Entering is free. No deposit is locked.";
+
+  const summary = () => {
+    const v = read();
+    const slots = Number.isInteger(v.slots) && v.slots > 0 ? Math.min(v.slots, 500) : 0;
+    const shown = Math.min(slots, 40);
+    f.querySelector('[data-hint="reg"]').textContent = Number.isFinite(v.reg) && v.reg > 0 ? `= ${dur(v.reg)}. Up to 30 days.` : "Up to 30 days (43200 min).";
+    f.querySelector('[data-hint="claim"]').textContent = Number.isFinite(v.claim) && v.claim > 0 ? `= ${dur(v.claim)}. Unclaimed offers pass down the waitlist.` : "Up to 7 days (10080 min).";
+    document.getElementById("sum").innerHTML = `
+      <div class="ph"><span class="lbl">Live summary</span><b>${esc(v.title || "Untitled round")}</b><span class="muted"><small>${esc(v.category)}</small></span></div>
+      <div class="pb">
+        <span class="k">${slots ? `${slots} ${slots === 1 ? "slot" : "slots"}` : "Slots not set"}</span>
+        <div class="tickets" aria-hidden="true">${Array.from({ length: shown }, () => "<i></i>").join("")}${slots > shown ? `<i class="more">+${slots - shown}</i>` : ""}</div>
+        <dl class="facts">
+          <div><dt>Entry deposit</dt><dd>${esc(Number.isFinite(v.deposit) ? gnot(v.deposit) : "–")}</dd></div>
+          <div><dt>Registration</dt><dd>${esc(dur(v.reg))}${Number.isFinite(v.reg) && v.reg > 0 ? `<span class="faint"> · ends ${esc(until(now() + v.reg * 60))}</span>` : ""}</dd></div>
+          <div><dt>Claim window</dt><dd>${esc(dur(v.claim))}</dd></div>
+          <div><dt>Minimum entries</dt><dd>${Number.isInteger(v.min) && v.min > 0 ? esc(v.min) : "None"}</dd></div>
+        </dl>
+        <p class="agree" style="margin:var(--s4) 0 0">${agreeText(v)}</p>
+      </div>`;
+  };
+
+  const review = () => {
+    const v = read();
+    document.getElementById("review").innerHTML = `
+      <dl>
+        <div><dt>Round name</dt><dd>${esc(v.title)}</dd></div>
+        <div><dt>Description</dt><dd>${v.description ? esc(v.description) : `<span class="faint">None</span>`}</dd></div>
+        <div><dt>Category</dt><dd>${esc(v.category)}</dd></div>
+        <div><dt>Eligibility note</dt><dd>${v.eligibility ? esc(v.eligibility) : `<span class="faint">None</span>`}</dd></div>
+        <div><dt>Slots</dt><dd>${esc(v.slots)}</dd></div>
+        <div><dt>Entry deposit</dt><dd>${esc(gnot(v.deposit))}</dd></div>
+        <div><dt>Registration</dt><dd>${esc(dur(v.reg))} from creation</dd></div>
+        <div><dt>Claim window</dt><dd>${esc(dur(v.claim))} per offer</dd></div>
+        <div><dt>Minimum entries</dt><dd>${v.min ? esc(v.min) + ", otherwise cancelled with refunds" : "None"}</dd></div>
+      </dl>
+      <p class="agree">${agreeText(v)} When registration closes, anyone can freeze the entries; the realm then requests a drand beacon and anyone can run the draw.</p>
+      <p class="muted" style="margin:0"><small>Creating the round costs only the network fee. Adena will show the exact transaction before you sign.</small></p>`;
+  };
+
+  const go = (n) => {
+    step = n;
+    sets.forEach((s, i) => (s.hidden = i !== n));
+    inds.forEach((li, i) => {
+      li.classList.toggle("on", i === n);
+      li.classList.toggle("done", i < n);
+    });
+    prev.hidden = n === 0;
+    next.innerHTML = n === 0 ? `Next: allocation rules ${ARROW}` : n === 1 ? `Next: review ${ARROW}` : "Create round";
+    if (n === 2) review();
+    sets[n].querySelector("input,select,textarea")?.focus({ preventScroll: true });
+  };
+  // Moving forward requires every earlier step to be valid.
+  const tryGo = (target) => {
+    const errs = validate(read());
+    for (let s = 0; s < target; s++) {
+      const bad = STEP_FIELDS[s].filter((k) => errs[k]);
+      if (bad.length) {
+        showErrors(errs, STEP_FIELDS[s]);
+        go(s);
+        f.querySelector(`[name="${bad[0]}"]`)?.focus();
+        return false;
+      }
+    }
+    go(target);
+    return true;
+  };
+  document.getElementById("ind").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-goto]");
+    if (b) tryGo(Number(b.dataset.goto));
+  });
+  prev.addEventListener("click", () => go(Math.max(0, step - 1)));
+  f.addEventListener("input", (ev) => {
+    summary();
+    const k = ev.target.name === "elig" ? "" : ev.target.name;
+    if (k && f.querySelector(`[data-err="${k}"]`)?.textContent) showErrors(validate(read()), [k]);
+  });
+  summary();
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (step < 2) {
+      tryGo(step + 1);
+      return;
+    }
     const v = read();
     const errs = validate(v);
-    f.querySelectorAll("[data-err]").forEach((el) => (el.textContent = errs[el.dataset.err] || ""));
-    if (Object.keys(errs).length) return;
+    showErrors(errs);
+    if (Object.keys(errs).length) {
+      tryGo(2);
+      return;
+    }
     if (!wallet.connected) {
       try {
         await connect();
@@ -408,64 +730,157 @@ function pageCreate() {
         return;
       }
     }
-    const btn = f.querySelector("button[type=submit]");
-    const res = await act(btn, "Create round", "CreateRound", [v.title, v.description, v.category, v.eligibility, v.slots, v.min, v.deposit, v.reg, v.claim]);
+    const res = await act(next, "Create round", "CreateRound", [v.title, v.description, v.category, v.eligibility, v.slots, v.min, v.deposit, v.reg, v.claim]);
     if (!res) return;
     const newId = returnedString(res.data);
     location.hash = newId ? `#/round/${newId}` : "#/";
   });
 }
 
+// ---------- my entries ----------
+// Derived only from EntriesOfJSON fields: state, slot, position, owed, withdrawn, deadline.
+function entryStatus(x) {
+  const t = now();
+  const refund = x.owed > 0 && !x.withdrawn;
+  switch (x.state) {
+    case "RegistrationOpen":
+      return { cls: "good", text: "Entered, waiting for close", group: "active" };
+    case "AwaitingRandomness":
+      return { cls: "wait", text: "Waiting for draw", group: "active" };
+    case "Claiming":
+      if (x.slot === "offered") return x.deadline && t > x.deadline ? { cls: "muted", text: "Claim window ended", group: "active" } : { cls: "win", text: "Winner, claim available", group: "action" };
+      if (x.slot === "claimed") return { cls: "win", text: "Slot claimed", group: "active" };
+      if (x.slot === "expired") return { cls: "bad", text: "Offer expired", group: "active" };
+      return { cls: "wait", text: x.position ? `Waitlisted, #${x.position}` : "Waitlisted", group: "active" };
+    case "Completed":
+      if (refund) return { cls: "win", text: `${x.slot === "claimed" ? "Won" : "Refund"}: ${gnot(x.owed)} to withdraw`, group: "action" };
+      if (x.withdrawn) return { cls: "muted", text: x.slot === "claimed" ? "Won, payout withdrawn" : "Deposit withdrawn", group: "history" };
+      return { cls: "muted", text: x.slot === "claimed" ? "Won" : x.slot === "expired" ? "Offer expired" : "Round completed", group: "history" };
+    case "Cancelled":
+      if (refund) return { cls: "wait", text: `Refund ready: ${gnot(x.owed)}`, group: "action" };
+      return { cls: "bad", text: x.withdrawn ? "Cancelled, refunded" : "Round cancelled", group: "history" };
+  }
+  return { cls: "muted", text: x.state, group: "history" };
+}
+
 async function pageMe() {
-  main.innerHTML = `<h1>My entries</h1><div id="me"></div>`;
+  main.innerHTML = `<header class="page-head"><h1>My entries</h1><p>Every round this address entered, and what you need to do next.</p></header><div id="me"></div>`;
   const box = document.getElementById("me");
   if (!wallet.connected) {
-    box.innerHTML = needWallet();
+    box.innerHTML = needWallet("the rounds you've entered");
     return;
   }
   box.innerHTML = `<p class="loading">Loading entries for ${esc(short(wallet.address))}…</p>`;
   try {
-    const list = await realm.entriesOf(wallet.address);
+    const list = (await realm.entriesOf(wallet.address)).slice().reverse();
     if (!list.length) {
-      box.innerHTML = `<div class="empty"><p>This address hasn't entered any rounds.</p><a class="btn primary" href="#/">Find a round</a></div>`;
+      box.innerHTML = `<div class="empty"><h3>No entries yet</h3><p><span class="mono">${esc(short(wallet.address))}</span> hasn't entered any round. Find one that's open and join the draw.</p><a class="btn primary" href="#/">Browse rounds ${ARROW}</a></div>`;
       return;
     }
-    box.innerHTML = `<table class="plain"><thead><tr><th>Round</th><th>Round state</th><th>Your position</th><th>Your status</th><th>Refund</th></tr></thead><tbody>
-      ${list
-        .slice()
-        .reverse()
-        .map(
-          (x) => `<tr><td><a href="#/round/${esc(x.id)}">${esc(x.title)}</a> <span class="muted">#${esc(x.id)}</span></td>
-          <td>${stateBadge(x.state)}</td><td>${x.position ? esc(x.position) : "–"}</td>
-          <td>${esc(x.slot || (x.state === "Cancelled" ? "refund due" : "entered"))}</td>
-          <td>${x.withdrawn ? "withdrawn" : x.owed ? esc(gnot(x.owed)) + " ready" : "–"}</td></tr>`,
-        )
-        .join("")}</tbody></table>`;
+    const rows = list.map((x) => ({ x, s: entryStatus(x) }));
+    const active = rows.filter((e) => ["RegistrationOpen", "AwaitingRandomness", "Claiming"].includes(e.x.state)).length;
+    const won = rows.filter((e) => e.x.slot === "claimed" || e.x.slot === "offered").length;
+    const owed = rows.reduce((sum, e) => sum + (e.x.withdrawn ? 0 : Number(e.x.owed) || 0), 0);
+    const card = ({ x, s }) => `<a class="entry ${s.group === "action" ? "act" : ""}" href="#/round/${esc(x.id)}">
+        <div><div class="t">${esc(x.title)}</div><div class="sub"><span class="mono">#${esc(x.id)}</span> · ${esc(STATE_TEXT[x.state] || x.state)}${x.position ? ` · position ${esc(x.position)}` : ""}</div></div>
+        <span class="status ${s.cls}">${esc(s.text)}</span><span class="cta-mini">${s.group === "action" ? "Act now" : "Open"} ${ARROW}</span></a>`;
+    const grp = (label, items) => (items.length ? `<p class="group-label">${esc(label)} <span class="count">${items.length}</span></p><div class="elist">${items.map(card).join("")}</div>` : "");
+    box.innerHTML = `
+      <dl class="stats">
+        <div><dt class="k">Rounds entered</dt><dd class="v">${list.length}</dd></div>
+        <div><dt class="k">Active</dt><dd class="v">${active}</dd></div>
+        <div><dt class="k">Slots won</dt><dd class="v ${won ? "hl" : ""}">${won}</dd></div>
+        <div><dt class="k">Ready to withdraw</dt><dd class="v ${owed ? "hl" : ""}">${esc(owed ? gnot(owed) : "0")}</dd></div>
+      </dl>
+      ${grp("Needs your action", rows.filter((e) => e.s.group === "action"))}
+      ${grp("Active", rows.filter((e) => e.s.group === "active"))}
+      ${grp("History", rows.filter((e) => e.s.group === "history"))}`;
   } catch (e) {
     box.innerHTML = errorBox(e, "your entries");
   }
 }
 
+// ---------- results ----------
 async function pageResults() {
-  main.innerHTML = `<h1>Results</h1><p class="muted">Rounds that have been drawn or allocated. Open one to see winners and the waitlist, or verify it.</p><div class="rounds" id="list"><p class="loading">Loading…</p></div>`;
+  main.innerHTML = `<header class="page-head"><h1>Results</h1><p>Rounds that have been drawn or allocated, with their winners and waitlist. Verification runs in your browser when you ask for it.</p></header><div id="list"><p class="loading">Loading results…</p></div>`;
   const list = document.getElementById("list");
   try {
     const data = await realm.rounds(0, 50);
-    const done = data.rounds.filter((r) => r.state === "Claiming" || r.state === "Completed");
-    list.innerHTML = done.length
-      ? done.map(roundRow).join("")
-      : `<div class="empty"><p>No round has been drawn yet.</p></div>`;
+    const done = data.rounds.filter((r) => r.state === "Claiming" || r.state === "Completed").slice(0, 12);
+    if (!done.length) {
+      list.innerHTML = `<div class="empty"><h3>No round has been drawn yet</h3><p>Results appear here once a round's entries are frozen and allocated.</p><a class="btn" href="#/">See open rounds ${ARROW}</a></div>`;
+      return;
+    }
+    const full = await Promise.all(done.map((r) => realm.round(r.id).catch(() => null)));
+    list.innerHTML = `<div class="res-list">${full
+      .map((r, i) => {
+        if (!r) return `<div class="notice bad"><p>Couldn't load round #${esc(done[i].id)}.</p></div>`;
+        const order = r.order || [];
+        const states = r.slotStates || [];
+        const top = order.map((a, k) => ({ a, k, s: states[k] || "waitlist" })).filter((x) => x.s !== "waitlist");
+        const wait = order.map((a, k) => ({ a, k, s: states[k] || "waitlist" })).filter((x) => x.s === "waitlist");
+        const claimed = top.filter((x) => x.s === "claimed").length;
+        return `<article class="res">
+          <div class="l">
+            <div>${stateBadge(r)}</div>
+            <h3>${esc(r.title)}</h3>
+            <div class="meta"><span>Round <span class="mono">#${esc(r.id)}</span></span><span>${r.needsDraw ? `drand round <span class="mono">${esc(r.drandRound)}</span>` : "no draw needed"}</span></div>
+            <dl class="facts">
+              <div><dt>Slots</dt><dd>${esc(r.slots)}</dd></div>
+              <div><dt>Entries</dt><dd>${esc((r.entries || []).length)}</dd></div>
+              <div><dt>Winners claimed</dt><dd>${claimed} of ${top.length} offered</dd></div>
+              <div><dt>Seed</dt><dd>${r.seed ? `<span class="mono" title="${esc(r.seed)}">${esc(r.seed.slice(0, 14))}…</span>` : `<span class="faint">not needed</span>`}</dd></div>
+              <div><dt>Verification</dt><dd class="faint">not run in this browser</dd></div>
+            </dl>
+            <div class="actions"><a class="btn small primary" href="#/verify/${esc(r.id)}">Verify ${ARROW}</a><a class="btn small ghost" href="#/round/${esc(r.id)}">Open round</a></div>
+          </div>
+          <div class="r">
+            <div><span class="k" style="margin-bottom:var(--s2)">Selected</span>
+            <ol class="winners">${top.map((x) => `<li class="${x.s}"><span class="pos">${String(x.k + 1).padStart(2, "0")}</span><span class="who" title="${esc(x.a)}">${esc(x.a)}</span><span class="tag">${{ offered: "offered", claimed: "claimed", expired: "expired" }[x.s]}</span></li>`).join("")}</ol></div>
+            ${wait.length ? `<div><span class="k" style="margin-bottom:var(--s2)">Waitlist, in queue order</span><ol class="winners wl">${wait.slice(0, 5).map((x) => `<li><span class="pos">${String(x.k + 1).padStart(2, "0")}</span><span class="who" title="${esc(x.a)}">${esc(x.a)}</span><span class="tag">waiting</span></li>`).join("")}</ol></div>` : ""}
+            <p class="waitline">${wait.length > 5 ? `and ${wait.length - 5} more on the waitlist.` : wait.length ? "" : "Nobody on the waitlist."}</p>
+          </div>
+        </article>`;
+      })
+      .join("")}</div>`;
   } catch (e) {
     list.innerHTML = errorBox(e, "results");
   }
 }
 
+// ---------- verify ----------
+const CHECK_GROUPS = [
+  ["Round data integrity", ["Round data", "Frozen participant list"]],
+  ["Entry list integrity", ["Participant list", "Participant commitment"]],
+  ["Randomness validation", ["Randomness", "Randomness format", "Randomness timing", "Randomness proof"]],
+  ["Deterministic selection", ["Seed derivation", "Winner selection", "Waitlist selection", "Draw"]],
+];
+const ICON = {
+  ok: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  no: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
+  part: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v8M12 17.5v.5"/></svg>`,
+};
+const VERDICT_TEXT = {
+  [OUTCOME.VERIFIED]: "Every check ran and passed. The on-chain result is exactly what the round's rules and inputs produce.",
+  [OUTCOME.FAILED]: "At least one check failed. The recorded result does not match what was recomputed. See the failing checks below.",
+  [OUTCOME.INCOMPLETE]: "Not everything could be checked yet, usually because the round hasn't reached its draw. Nothing failed.",
+  [OUTCOME.NO_PROOF]: "Every other check passed, but the beacon couldn't be fetched from drand here, so the randomness itself is unconfirmed. The command-line verifier runs the same check.",
+};
+
 async function pageVerify(id) {
   main.innerHTML = `
-    <h1>Verify a draw</h1>
-    <p class="muted">This recomputes the result in your browser. It fetches the drand beacon from the drand network, not from the realm, then reruns the same algorithm and compares.</p>
-    <form class="actions" id="vf"><label style="flex:1;max-width:260px">Round number <input name="id" inputmode="numeric" value="${esc(id || "")}" required></label><button class="btn primary" style="align-self:end">Verify</button></form>
-    <div id="out"></div>`;
+    <header class="page-head"><h1>Verify a draw</h1>
+      <p>This recomputes a round's result in your browser. It fetches the drand beacon from the drand network, not from the realm, reruns the same algorithm, and compares every step with what's on-chain.</p></header>
+    <form class="vform" id="vf"><label class="field"><span>Round number</span><input name="id" inputmode="numeric" placeholder="e.g. 3" value="${esc(id ? (String(decodeURIComponent(id)).match(/\d+/) || [""])[0] : "")}" required></label><button class="btn primary">Run verification</button></form>
+    <div id="out">${
+      id
+        ? ""
+        : `<div class="vexplain">
+        <div><b>Entry list integrity</b><p>The participant list is hashed again and compared with the commitment the realm stored when entries froze.</p></div>
+        <div><b>Randomness validation</b><p>The beacon is fetched from drand, checked to be published after the freeze, and used to re-derive the on-chain randomness.</p></div>
+        <div><b>Deterministic selection</b><p>The seed and the full shuffle are recomputed. Winners and waitlist must match the chain position by position.</p></div>
+      </div>`
+    }</div>`;
   const out = document.getElementById("out");
   const run = async (raw) => {
     const rid = (String(decodeURIComponent(raw)).match(/\d+/) || [""])[0];
@@ -473,7 +888,7 @@ async function pageVerify(id) {
       out.innerHTML = `<p class="muted">Enter a round number, like 3.</p>`;
       return;
     }
-    out.innerHTML = `<p class="loading">Recomputing round #${esc(rid)}…</p>`;
+    out.innerHTML = `<p class="loading">Recomputing round #${esc(rid)}: reading the round, fetching the drand beacon, rerunning the draw…</p>`;
     let r;
     try {
       r = await realm.round(rid);
@@ -483,13 +898,49 @@ async function pageVerify(id) {
     }
     const res = await verifyRound(r);
     const cls = res.outcome === OUTCOME.VERIFIED ? "ok" : res.outcome === OUTCOME.FAILED ? "no" : "part";
-    const icon = { pass: "✓", fail: "✕", skip: "–" };
+    const STATUS = { pass: "Verified", fail: "Failed", skip: "Not checked" };
+    const used = new Set();
+    const secs = CHECK_GROUPS.map(([title, names]) => {
+      const cs = res.checks.filter((x) => names.includes(x.name));
+      cs.forEach((x) => used.add(x));
+      return [title, cs];
+    });
+    const rest = res.checks.filter((x) => !used.has(x));
+    if (rest.length) secs.push(["Other checks", rest]);
+    const secHtml = secs
+      .filter(([, cs]) => cs.length)
+      .map(([title, cs]) => `<section class="rsec"><h3>${esc(title)}</h3><ul>${cs.map((x) => `<li class="chk ${x.status}"><span class="st">${STATUS[x.status]}</span><div><b>${esc(x.name)}</b>${x.detail ? `<span class="d">${esc(x.detail)}</span>` : ""}</div></li>`).join("")}</ul></section>`)
+      .join("");
+    const pending = res.outcome === OUTCOME.INCOMPLETE ? CHECK_GROUPS.slice(1).filter(([, names]) => !res.checks.some((x) => names.includes(x.name))).map(([t]) => t) : [];
+
+    const onchain = r.order || [];
+    const compare =
+      res.recomputed && res.recomputed.length
+        ? `<div class="compare"><span class="k" style="margin-bottom:var(--s3)">Recomputed order against the chain</span><table><colgroup><col class="p"><col><col><col class="s"></colgroup>
+          <thead><tr><th>#</th><th>Recomputed</th><th>On-chain</th><th></th></tr></thead><tbody>
+          ${res.recomputed
+            .slice(0, 50)
+            .map((a, i) => `<tr><td class="p">${i + 1}</td><td title="${esc(a)}">${esc(a)}</td><td title="${esc(onchain[i] || "")}">${esc(onchain[i] || "–")}</td>${a === onchain[i] ? `<td class="m">match</td>` : `<td class="x">differs</td>`}</tr>`)
+            .join("")}</tbody></table></div>`
+        : "";
     out.innerHTML = `
-      <p class="verdict ${cls}">${esc(res.outcome)}</p>
-      <p class="muted">Round #${esc(r.id)}: ${esc(r.title)}. ${esc(STATE_TEXT[r.state] || r.state)}.</p>
-      <ul class="checks">${res.checks.map((x) => `<li class="${x.status}"><span class="i">${icon[x.status]}</span><span>${esc(x.name)}</span><span class="d">${esc(x.detail)}</span></li>`).join("")}</ul>
-      ${res.outcome === OUTCOME.NO_PROOF ? `<p class="muted">Every other check passed, but the beacon couldn't be fetched from drand, so the randomness itself is unconfirmed here. The command-line verifier in the repo runs the same check.</p>` : ""}
-      <a class="btn small" href="#/round/${esc(r.id)}">Open round</a>`;
+      <article class="report ${cls === "no" ? "failed" : ""}" aria-live="polite">
+        <div class="verdict ${cls}">
+          <span class="ico">${ICON[cls]}</span>
+          <div><h2>${esc(res.outcome)}</h2><p>${esc(VERDICT_TEXT[res.outcome] || "")}</p></div>
+          <div class="meta-r"><span class="mono">#${esc(r.id)}</span> · ${esc(r.title)}<br><small class="faint">${esc(STATE_TEXT[r.state] || r.state)}</small></div>
+        </div>
+        <div class="inputs">
+          <div><span class="k">Entries hash</span>${r.entriesHash ? copyVal(r.entriesHash, r.entriesHash.slice(0, 18) + "…") : `<span class="faint">not frozen yet</span>`}</div>
+          <div><span class="k">Beacon</span>${r.needsDraw && r.drandRound ? `<span class="mono">drand round ${esc(r.drandRound)}</span>` : `<span class="faint">${r.closedAt ? "not needed" : "not requested yet"}</span>`}</div>
+          <div><span class="k">Seed</span>${r.seed ? copyVal(r.seed, r.seed.slice(0, 18) + "…") : `<span class="faint">–</span>`}</div>
+        </div>
+        ${secHtml}
+        ${pending.length ? `<section class="rsec"><h3>Pending</h3><ul><li class="chk skip"><span class="st">Not reached</span><div><b>${esc(pending.join(", "))}</b><span class="d">These checks run once the round reaches that stage.</span></div></li></ul></section>` : ""}
+        ${compare}
+      </article>
+      <div class="actions" style="margin-top:var(--s5)"><a class="btn" href="#/round/${esc(r.id)}">Open round ${ARROW}</a>${r.order && r.order.length ? `<button class="btn ghost" type="button" id="rerun">Run again</button>` : ""}</div>`;
+    document.getElementById("rerun")?.addEventListener("click", () => run(rid));
   };
   document.getElementById("vf").addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -499,60 +950,114 @@ async function pageVerify(id) {
   if (id) run(id);
 }
 
-function pageDev() {
-  const realmUrl = `${CONFIG.gnowebUrl}/${CONFIG.realmPath.replace(/^gno\.land\//, "")}`;
-  main.innerHTML = `<div class="prose">
-    <h1>Developer</h1>
-    <p>PickProof's selection logic lives in <b>fairdraw</b>, a stateless Gno package any realm can import. Give it 32 bytes of verified randomness, a round id and a frozen list; it returns one reproducible order. The first <i>slots</i> entries win, the rest form the waitlist.</p>
-    <table class="plain"><tbody>
-      <tr><th>Package</th><td class="mono">${esc(CONFIG.fairdrawPath)}</td></tr>
-      <tr><th>Realm</th><td class="mono"><a href="${esc(realmUrl)}" target="_blank" rel="noopener">${esc(CONFIG.realmPath)}</a></td></tr>
-      <tr><th>Randomness</th><td class="mono">${esc(CONFIG.drandRealmPath)}</td></tr>
-      <tr><th>Network</th><td>${esc(CONFIG.chainName)} (<span class="mono">${esc(CONFIG.chainId)}</span>)</td></tr>
-      ${CONFIG.repoUrl ? `<tr><th>Source</th><td><a href="${esc(CONFIG.repoUrl)}">${esc(CONFIG.repoUrl)}</a></td></tr>` : ""}
-    </tbody></table>
-    <h2>Use it from a realm</h2>
-<pre>import "${esc(CONFIG.fairdrawPath)}"
+// ---------- developer ----------
+// Live node status, read from the configured RPC. Shows only what the node returned.
+async function nodeStatus() {
+  const res = await fetch(CONFIG.rpcUrl.replace(/\/$/, "") + "/", {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "status", params: {} }),
+  });
+  if (!res.ok) throw new Error(`the node answered ${res.status}`);
+  const body = await res.json();
+  if (body.error) throw new Error(body.error.message || "RPC error");
+  const r = body.result || {};
+  return { network: r.node_info?.network || "", height: r.sync_info?.latest_block_height || "", time: r.sync_info?.latest_block_time || "" };
+}
 
-// 1. Freeze your list. 2. Get verified randomness (e.g. r/drand). 3. Draw.
+function pageDev() {
+  const gw = (p) => `${CONFIG.gnowebUrl}/${p.replace(/^gno\.land\//, "")}`;
+  const ident = (label, path) => `<div><dt>${esc(label)} · <a class="faint" href="${esc(gw(path))}" target="_blank" rel="noopener">Gnoweb ↗</a></dt><dd>${copyVal(path)}</dd></div>`;
+  const repo = CONFIG.repoUrl ? CONFIG.repoUrl.replace(/\/$/, "") : "";
+  main.innerHTML = `
+    <header class="page-head"><h1>Developer</h1><p>PickProof is a protocol first: a stateless draw package, a realm that enforces the round lifecycle, and on-chain verified drand randomness.</p></header>
+    <div class="dev">
+      <div class="prose">
+        <h2>Use fairdraw from any realm</h2>
+        <p>Give it 32 bytes of verified randomness, a round id and a frozen list. It returns one reproducible order: the first <i>slots</i> entries win, the rest form the waitlist.</p>
+<pre><span class="kw">import</span> "${esc(CONFIG.fairdrawPath)}"
+
+<span class="c">// 1. Freeze your list. 2. Get verified randomness (r/drand). 3. Draw.</span>
 res := fairdraw.Draw(randomness, roundID, entries, slots)
-winners  := res.Winners()   // first slots entries
-waitlist := res.Waitlist()  // the rest, in queue order
-seed     := res.Seed        // publish it so others can check</pre>
-    <h2>How the order is computed</h2>
-    <ol>
-      <li><b>Commitment.</b> SHA-256( "fairdraw/v1" ‖ 0x00 ‖ u64(n) ‖ for each entry: u64(len) ‖ bytes ).</li>
-      <li><b>Seed.</b> SHA-256( "fairdraw/v1" ‖ 0x00 ‖ u64(len(id)) ‖ id ‖ commitment ‖ randomness ).</li>
-      <li><b>Stream.</b> Block <i>k</i> = SHA-256( seed ‖ u64(k) ), read as four big-endian u64 values.</li>
-      <li><b>Unbiased index.</b> To pick in [0, m), draw u64 values and reject any below 2<sup>64</sup> mod m; return v mod m.</li>
-      <li><b>Shuffle.</b> Fisher–Yates from the last index down: for i = n−1 … 1, swap i with an index picked in [0, i].</li>
-    </ol>
-    <p>u64 is 8 bytes big-endian; ‖ is concatenation. Strings are UTF-8.</p>
-    <h2>Where PickProof's randomness comes from</h2>
-    <p>At close, the realm asks r/drand for the first drand evmnet round published at least 30 seconds later. A relayer submits that beacon; r/drand checks its BLS signature on-chain (BN254 pairing) and derives a per-request value SHA-256(beacon ‖ requester ‖ ":" ‖ request id). Block height and timestamps are never used as randomness.</p>
-    <h2>Read the data</h2>
-<pre>RoundsJSON(offset, limit)   // list, newest first
-RoundJSON("id")             // full record incl. entries, seed, order
-EntriesOfJSON("g1…")        // one address across rounds</pre>
-    <p>Query with <code>vm/qeval</code> (or <code>vm/qeval_json</code>) on the node, or call them from another realm.</p>
-    <h2>Settings for this page</h2>
-    <p class="muted">Reading from <span class="mono">${esc(CONFIG.rpcUrl)}</span>. To point this app at a local gnodev chain, open it with <code>?rpc=http://127.0.0.1:26657&amp;chain=dev&amp;gnoweb=http://127.0.0.1:8888</code>.</p>
-    <button class="btn small" id="reset">Reset to defaults</button>
-  </div>`;
+winners  := res.Winners()   <span class="c">// first slots entries</span>
+waitlist := res.Waitlist()  <span class="c">// the rest, in queue order</span>
+seed     := res.Seed        <span class="c">// publish it so others can check</span></pre>
+        <h2>How the order is computed</h2>
+        <ol class="spec">
+          <li><span><b>Commitment.</b> SHA-256( "fairdraw/v1" ‖ 0x00 ‖ u64(n) ‖ for each entry: u64(len) ‖ bytes ).</span></li>
+          <li><span><b>Seed.</b> SHA-256( "fairdraw/v1" ‖ 0x00 ‖ u64(len(id)) ‖ id ‖ commitment ‖ randomness ).</span></li>
+          <li><span><b>Stream.</b> Block <i>k</i> = SHA-256( seed ‖ u64(k) ), read as four big-endian u64 values.</span></li>
+          <li><span><b>Unbiased index.</b> To pick in [0, m), draw u64 values and reject any below 2<sup>64</sup> mod m; return v mod m.</span></li>
+          <li><span><b>Shuffle.</b> Fisher–Yates from the last index down: for i = n−1 … 1, swap i with an index picked in [0, i].</span></li>
+        </ol>
+        <p><small>u64 is 8 bytes big-endian; ‖ is concatenation. Strings are UTF-8.</small></p>
+        <h2>Where the randomness comes from</h2>
+        <p>At close, the realm asks r/drand for the first drand evmnet round published at least 30 seconds later. A relayer, or anyone from the round page, submits that beacon; r/drand checks its BLS signature on-chain (BN254 pairing) and derives a per-request value SHA-256(beacon ‖ requester ‖ ":" ‖ request id). Block height and timestamps are never used as randomness.</p>
+        <h2>Read the data</h2>
+<pre>RoundsJSON(offset, limit)   <span class="c">// list, newest first</span>
+RoundJSON("id")             <span class="c">// full record incl. entries, seed, order</span>
+EntriesOfJSON("g1…")        <span class="c">// one address across rounds</span></pre>
+        <p>Query with <code>vm/qeval</code> on the node, or call them from another realm.</p>
+        <h2>Settings for this page</h2>
+        <p>To point this app at a local gnodev chain, open it with <code>?rpc=http://127.0.0.1:26657&amp;chain=dev&amp;gnoweb=http://127.0.0.1:8888</code>. Overrides are saved in this browser.</p>
+        <button class="btn small" id="reset">Reset to defaults</button>
+      </div>
+      <aside>
+        <section class="panel side" aria-labelledby="net-h"><h3 id="net-h">Network</h3>
+          <dl class="kv">
+            <div><dt>RPC status</dt><dd id="rpc-st"><span class="live">checking…</span></dd></div>
+            <div><dt>Chain id</dt><dd class="mono">${esc(CONFIG.chainId)}</dd></div>
+            <div><dt>Latest block</dt><dd class="mono" id="rpc-h">–</dd></div>
+            <div><dt>RPC</dt><dd>${copyVal(CONFIG.rpcUrl)}</dd></div>
+          </dl>
+        </section>
+        <section class="panel side" aria-labelledby="id-h"><h3 id="id-h">Deployed packages</h3>
+          <dl class="kv stack">${ident("Realm", CONFIG.realmPath)}${ident("fairdraw", CONFIG.fairdrawPath)}${ident("drand realm", CONFIG.drandRealmPath)}</dl>
+        </section>
+        <section class="panel side" aria-labelledby="tools-h"><h3 id="tools-h">Verification tools</h3>
+          <ul class="doclinks">
+            <li><a href="#/verify">Browser verifier <span>→</span></a></li>
+            ${repo ? `<li><a href="${esc(repo)}/tree/main/verify" target="_blank" rel="noopener">Command-line verifier (Go) <span>↗</span></a></li>` : ""}
+            <li><a href="${esc(CONFIG.drandApi)}/${DRAND_CHAIN_HASH}/info" target="_blank" rel="noopener">drand evmnet chain info <span>↗</span></a></li>
+          </ul>
+        </section>
+        ${
+          repo
+            ? `<section class="panel side" aria-labelledby="doc-h"><h3 id="doc-h">Documentation</h3><ul class="doclinks">
+          ${[["README.md", "Overview"], ["docs/ARCHITECTURE.md", "Architecture"], ["docs/RANDOMNESS.md", "Randomness"], ["docs/VERIFICATION.md", "Verification"], ["docs/SECURITY.md", "Security"]]
+            .map(([p, l]) => `<li><a href="${esc(repo)}/blob/main/${p}" target="_blank" rel="noopener">${l} <span>↗</span></a></li>`)
+            .join("")}</ul></section>`
+            : ""
+        }
+      </aside>
+    </div>`;
   document.getElementById("reset").addEventListener("click", () => {
     resetConfig();
     location.href = location.pathname + "#/dev";
     location.reload();
   });
+  nodeStatus()
+    .then((s) => {
+      const st = document.getElementById("rpc-st");
+      if (!st) return;
+      const mismatch = s.network && s.network !== CONFIG.chainId;
+      st.innerHTML = `<span class="live ${mismatch ? "down" : "up"}">${mismatch ? `reachable, but on ${esc(s.network)}` : "reachable"}</span>`;
+      document.getElementById("rpc-h").textContent = s.height ? `${s.height}${s.time ? ` · ${when(Date.parse(s.time) / 1000)}` : ""}` : "–";
+    })
+    .catch((e) => {
+      const st = document.getElementById("rpc-st");
+      if (st) st.innerHTML = `<span class="live down">unreachable</span> <small class="faint">${esc(e.message || e)}</small>`;
+    });
 }
 
 // ---------- router ----------
 function route() {
   const h = location.hash.replace(/^#/, "") || "/";
-  if (h === "rounds") return; // in-page anchor on Explore
+  if (h === "rounds" || h === "how") return; // in-page anchors on Explore
   const [, page, arg] = h.split("/");
-  const nav = { "": "explore", round: "explore", create: "create", me: "me", results: "results", verify: "verify", dev: "dev" }[page || ""];
-  document.querySelectorAll("[data-nav]").forEach((a) => (a.dataset.nav === nav ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  const navKey = { "": "explore", round: "explore", create: "create", me: "me", results: "results", verify: "verify", dev: "dev" }[page || ""];
+  document.querySelectorAll("[data-nav]").forEach((a) => (a.dataset.nav === navKey ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  setMenu(false);
   window.scrollTo(0, 0);
   switch (page || "") {
     case "":
@@ -570,12 +1075,13 @@ function route() {
     case "dev":
       return pageDev();
     default:
-      main.innerHTML = `<div class="empty"><p>That page doesn't exist.</p><a class="btn" href="#/">Go to Explore</a></div>`;
+      main.innerHTML = `<div class="empty"><h3>Page not found</h3><p>That page doesn't exist.</p><a class="btn" href="#/">Go to Explore</a></div>`;
   }
 }
 
 window.addEventListener("hashchange", route);
 document.getElementById("foot-net").textContent = `${CONFIG.chainName} (${CONFIG.chainId})`;
+if (CONFIG.repoUrl) document.getElementById("foot-src").innerHTML = `<a href="${esc(CONFIG.repoUrl)}" target="_blank" rel="noopener">Source on GitHub ↗</a>`;
 renderWallet();
 route();
 // Adena injects itself after load in some browsers: check again shortly.
