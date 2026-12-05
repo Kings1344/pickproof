@@ -6,18 +6,30 @@ PickProof is an allocation protocol on Gno.land for whitelists, tickets, grant s
 
 It is not a raffle site. The selection engine is **fairdraw**, a stateless Gno package any realm can import. The PickProof realm and web app are one use of it.
 
-## Status: what works, what's untested, what's blocked
+**Live app:** https://kings1344.github.io/pickproof/
+**Realm on Onyx:** [gno.land/r/g1v4v3y2zv9dj4vn7m3ye89gpksll63263fwm28z/pickproof/v0](https://onyx.testnets.gno.land/r/g1v4v3y2zv9dj4vn7m3ye89gpksll63263fwm28z/pickproof/v0)
+**A verified draw:** [round #3](https://kings1344.github.io/pickproof/#/verify/3): 3 entries, 2 slots, drand round 22968849, recomputed in your browser.
+
+## Try it in 2 minutes
+
+1. Install the [Adena wallet](https://adena.app) and create an account.
+2. Switch Adena to **Onyx** (`onyx-1`). If it isn't listed, add a custom network with RPC `https://rpc.onyx.testnets.gno.land:443` and chain id `onyx-1`.
+3. Get test GNOT from the [Gno faucet](https://faucet.gno.land) (choose Onyx).
+4. Open the [live app](https://kings1344.github.io/pickproof/) and click **Connect wallet**.
+5. **Just looking?** Open [Verify round #3](https://kings1344.github.io/pickproof/#/verify/3). No wallet needed: it fetches the beacon from drand and reruns the draw in your browser.
+6. **Run your own draw:** Create round (1 slot, 3 minutes of registration), enter from two wallets, then after 3 minutes click **Close registration**. About 30 seconds later the beacon is published: the relayer delivers it, or click **Deliver the beacon** yourself (the chain checks its signature, so nobody can fake it). Then **Run the draw** and **Verify**.
+
+## Status
 
 | Item | Status |
 |---|---|
-| fairdraw package | Done. 10 tests pass (run as Go). Fixed vector reproduced in Python; JS port matches Go on 150 random cases. |
-| PickProof realm | Written. Type-checked against a Go stand-in for the Gno APIs. Lifecycle, claims, rollover, payouts and cancellations simulated. **`gno test` not yet run** (no gno toolchain in my build environment). |
-| Realm tests (`pickproof_test.gno`) | Written, including a real drand beacon and a tampered one. **Not yet run.** |
-| drand randomness | Uses `r/drand` from [gnolang/gno#6268](https://github.com/gnolang/gno/pull/6268) (open PR, not merged). Copied into your namespace by `scripts/copy-drand.sh`. **Not yet run on Onyx.** |
-| Web app | Done: Explore, Round, Create, My entries, Results, Verify, Developer. Rendered and checked at desktop and mobile sizes against a mock node. **Adena calls not yet exercised with a real wallet.** |
-| Browser verifier | Done. 9 scenarios plus 6 RPC-parsing checks pass with a mocked network: honest round, swapped winner, edited entries, substituted randomness, stale drand round, drand unreachable, no-draw rounds. |
+| fairdraw package | Done. 10 Gno tests pass. Fixed vector reproduced in Python; the JS port matches Go on 150 random cases. |
+| PickProof realm | Done and deployed on Onyx. 7 realm tests pass on the Gno VM, including a real drand beacon and a tampered one. |
+| drand randomness | Uses `r/drand` from [gnolang/gno#6268](https://github.com/gnolang/gno/pull/6268) (open PR), deployed into this namespace. A real evmnet beacon was verified on-chain on Onyx (round #3). |
+| Web app | Live on GitHub Pages. Explore, Round, Create, My entries, Results, Verify, Developer. Used end to end with Adena on Onyx. |
+| Browser verifier | Done. Verified round #3 against the live drand network. Test suite covers honest rounds and five kinds of tampering. |
 | CLI verifier (`verify/`) | Done. Passes honest rounds and catches tampering. |
-| Onyx deployment | **Not done.** Needs your key and a machine with the gno tools. Steps below. No addresses or hashes exist yet. |
+| Relayer | `gnodrand`, run by the deployer. Optional: anyone can deliver a beacon from the round page. |
 | Organiser bond | **Not implemented, on purpose.** After `CreateRound` the organiser has no required action, so a bond would have nothing to secure. |
 
 ## How a round works
@@ -82,25 +94,27 @@ In Adena, add a custom network `dev` with RPC `http://127.0.0.1:26657`.
 
 ### Deploy to Onyx
 
+Onyx runs gno v1.7.1: build `gnokey` and `gnodrand` from that tag, or transactions fail with "non-canonical encoding". New packages are parked until Onyx's approval bot enables them (usually within minutes; a package waits for its imports).
+
 ```sh
 ONYX="-chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443"
 for pkg in p/$NS/drand r/$NS/drand p/$NS/fairdraw r/$NS/pickproof; do
   gnokey maketx addpkg -pkgdir ./gno.land/$pkg -pkgpath gno.land/$pkg/v0 \
-    -gas-fee 10000000ugnot -gas-wanted 80000000 -broadcast $ONYX pp
+    -gas-fee 2000000ugnot -gas-wanted 80000000 -broadcast $ONYX pp
 done
 GNODRAND_PASSWORD=... gnodrand -key pp -chain-id onyx-1 \
   -remote https://rpc.onyx.testnets.gno.land:443 -pkgpath gno.land/r/$NS/drand/v0
 ```
 
-If a deploy runs out of gas, raise `-gas-wanted`. If an import like `gno.land/p/nt/avl/v0` is "not found", Onyx runs an older gno; check which path it has. Record each tx hash below once it lands. Then put the web app on any static host (`web/` as is).
+The web app is `web/` as is, on any static host. This repo publishes it with `git subtree push --prefix web origin gh-pages`.
 
 | Deployment | Value |
 |---|---|
-| Network | onyx-1 |
-| fairdraw | `gno.land/p/<ns>/fairdraw/v0`, tx: _pending_ |
-| pickproof | `gno.land/r/<ns>/pickproof/v0`, tx: _pending_ |
-| drand | `gno.land/r/<ns>/drand/v0`, tx: _pending_ |
-| Web app | _pending_ |
+| Network | Gno.land Onyx testnet (`onyx-1`) |
+| pickproof realm | [`gno.land/r/g1v4v3y2zv9dj4vn7m3ye89gpksll63263fwm28z/pickproof/v0`](https://onyx.testnets.gno.land/r/g1v4v3y2zv9dj4vn7m3ye89gpksll63263fwm28z/pickproof/v0) |
+| fairdraw package | [`gno.land/p/g1v4v3y2zv9dj4vn7m3ye89gpksll63263fwm28z/fairdraw/v0`](https://onyx.testnets.gno.land/p/g1v4v3y2zv9dj4vn7m3ye89gpksll63263fwm28z/fairdraw/v0) |
+| drand realm | [`gno.land/r/g1v4v3y2zv9dj4vn7m3ye89gpksll63263fwm28z/drand/v0`](https://onyx.testnets.gno.land/r/g1v4v3y2zv9dj4vn7m3ye89gpksll63263fwm28z/drand/v0) |
+| Web app | https://kings1344.github.io/pickproof/ |
 
 ### Verify a round
 
@@ -108,7 +122,7 @@ In the app: **Verify**, then enter the round number. From the command line:
 
 ```sh
 gnokey query vm/qeval -remote https://rpc.onyx.testnets.gno.land:443 \
-  -data "gno.land/r/$NS/pickproof/v0.RoundJSON(\"1\")" > round.txt
+  -data "gno.land/r/$NS/pickproof/v0.RoundJSON(\"3\")" > round.txt
 cd verify && go run . -json ../round.txt
 ```
 
@@ -123,4 +137,6 @@ cd verify && go run . -json ../round.txt
 
 ## Credits
 
-drand verification on Gno is by albttx ([gno-drand](https://github.com/albttx/gno-drand), upstreaming in [gnolang/gno#6268](https://github.com/gnolang/gno/pull/6268)). It is copied in by script, not committed here.
+drand verification on Gno is by albttx ([gno-drand](https://github.com/albttx/gno-drand), upstreaming in [gnolang/gno#6268](https://github.com/gnolang/gno/pull/6268)). It is copied in by `scripts/copy-drand.sh`, not committed here.
+
+PickProof is an entry in the Gnome Tavern hackathon.
