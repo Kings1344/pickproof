@@ -12,7 +12,7 @@ const DEFAULTS = {
   drandApi: "https://api.drand.sh",
   // Optional: a transaction explorer URL with {hash} in it. Left empty until confirmed.
   txExplorer: "",
-  repoUrl: "",
+  repoUrl: "https://github.com/Kings1344/pickproof",
 };
 
 const KEYS = { rpc: "rpcUrl", chain: "chainId", realm: "realmPath", drand: "drandRealmPath", gnoweb: "gnowebUrl" };
