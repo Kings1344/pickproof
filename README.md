@@ -29,7 +29,7 @@ It is not a raffle site. The selection engine is **fairdraw**, a stateless Gno p
 | Web app | Live on GitHub Pages. Explore, Round, Create, My entries, Results, Verify, Developer. Used end to end with Adena on Onyx. |
 | Browser verifier | Done. Verified round #3 against the live drand network. Test suite covers honest rounds and five kinds of tampering. |
 | CLI verifier (`verify/`) | Done. Passes honest rounds and catches tampering. |
-| Relayer | `gnodrand`, run by the deployer. Optional: anyone can deliver a beacon from the round page. |
+| Relayer | Done. `gnodrand`, built against Onyx's gno version, delivered round #5's beacon automatically. Optional: anyone can also deliver a beacon from the round page. |
 | Organiser bond | **Not implemented, on purpose.** After `CreateRound` the organiser has no required action, so a bond would have nothing to secure. |
 
 ## How a round works
